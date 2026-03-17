@@ -1,0 +1,349 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MaskuLabs\InertiaPsr;
+
+use BackedEnum;
+use Closure;
+use MaskuLabs\InertiaPsr\Flash\Flash;
+use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
+use MaskuLabs\InertiaPsr\Props\AlwaysProp;
+use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\MergeProp;
+use MaskuLabs\InertiaPsr\Props\OnceProp;
+use MaskuLabs\InertiaPsr\Props\OptionalProp;
+use MaskuLabs\InertiaPsr\Props\ScrollProp\ProvidesScrollMetadataInterface;
+use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
+use MaskuLabs\InertiaPsr\Response\ResponseFactoryInterface;
+use MaskuLabs\InertiaPsr\Response\ResponseInterface;
+use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
+use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Session\SessionInterface;
+use MaskuLabs\InertiaPsr\Support\Header;
+use MaskuLabs\InertiaPsr\Support\SessionKey;
+use Psr\Http\Message\ResponseFactoryInterface as PsrResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface as PsrResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use UnitEnum;
+use Yiisoft\Arrays\ArrayableInterface;
+use Yiisoft\Arrays\ArrayHelper;
+
+use function is_array;
+
+/** @psalm-suppress ClassMustBeFinal */
+class Inertia implements InertiaInterface
+{
+    protected string $rootView = __DIR__ . '/resources/app.php';
+    protected array $sharedProps = [];
+    protected Closure|string|null $version = null;
+    protected bool $encryptHistory = false;
+    protected ?Closure $urlResolver = null;
+
+    public function __construct(
+        protected ServerRequestInterface $request,
+        protected PsrResponseFactoryInterface $psrResponseFactory,
+        protected ResponseFactoryInterface $responseFactory,
+        protected SessionInterface $session,
+        protected CallableResolverInterface $callableResolver,
+        protected Flash $flash,
+    ) {}
+
+    /**
+     * @inheritDoc
+     */
+    public function setRootView(string $name): InertiaInterface
+    {
+        $this->rootView = $name;
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function share(ProvidesInertiaPropertiesInterface|ArrayableInterface|array|string $key, mixed $value = null): InertiaInterface
+    {
+        if (is_array($key)) {
+            $this->sharedProps = array_merge($this->sharedProps, $key);
+        } elseif ($key instanceof ArrayableInterface) {
+            $this->sharedProps = array_merge($this->sharedProps, $key->toArray());
+        } elseif ($key instanceof ProvidesInertiaPropertiesInterface) {
+            $this->sharedProps = array_merge($this->sharedProps, [$key]);
+        } else {
+            ArrayHelper::setValueByPath($this->sharedProps, $key, $value);
+        }
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function getShared(?string $key = null, mixed $default = null): mixed
+    {
+        if ($key !== null) {
+            return ArrayHelper::getValueByPath($this->sharedProps, $key, $default);
+        }
+        return $this->sharedProps;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function flushShared(): InertiaInterface
+    {
+        $this->sharedProps = [];
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function version(Closure|string|null $version): InertiaInterface
+    {
+        $this->version = $version;
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function getVersion(): string
+    {
+        $version = $this->version instanceof Closure
+            ? ($this->version)()
+            : $this->version;
+        return (string) $version;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function resolveUrlUsing(?Closure $urlResolver = null): InertiaInterface
+    {
+        $this->urlResolver = $urlResolver;
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function clearHistory(): InertiaInterface
+    {
+        $this->session->set(SessionKey::ClearHistory->value, true);
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function preserveFragment(): InertiaInterface
+    {
+        $this->session->set(SessionKey::PreserveFragment->value, true);
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function encryptHistory(bool $encrypt = true): InertiaInterface
+    {
+        $this->encryptHistory = $encrypt;
+        return $this;
+    }
+
+    /**
+     * Exclude the given paths from server-side rendering.
+     *
+     * @param  array<int, string>|string  $paths
+     */
+    //    public function withoutSsr(array|string $paths): void
+    //    {
+    //        $gateway = app(Gateway::class);
+    //
+    //        if (! $gateway instanceof ExcludesSsrPaths) {
+    //            throw new LogicException('The configured SSR gateway does not support excluding paths from server-side rendering.');
+    //        }
+    //
+    //        $gateway->except($paths);
+    //    }
+
+    /**
+     * @inheritDoc
+     */
+    public function optional(Closure $callback): OptionalProp
+    {
+        return new OptionalProp($this->callableResolver, $callback);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function defer(Closure $callback, string $group = 'default'): DeferProp
+    {
+        return new DeferProp($this->callableResolver, $callback, $group);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function merge(mixed $value): MergeProp
+    {
+        return new MergeProp($this->callableResolver, $value);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function deepMerge(mixed $value): MergeProp
+    {
+        return new MergeProp($this->callableResolver, $value)->deepMerge();
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function always(mixed $value): AlwaysProp
+    {
+        return new AlwaysProp($this->callableResolver, $value);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function scroll(mixed $value, ProvidesScrollMetadataInterface|Closure $metadata, string $wrapper = 'data'): ScrollProp
+    {
+        return new ScrollProp($this->callableResolver, $value, $metadata, $wrapper);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function once(Closure $value): OnceProp
+    {
+        return new OnceProp($this->callableResolver, $value);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function shareOnce(string $key, Closure $callback): OnceProp
+    {
+        $prop = new OnceProp($this->callableResolver, $callback);
+        $this->share($key, $prop);
+        return $prop;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function render(BackedEnum|UnitEnum|string $component, ProvidesInertiaPropertiesInterface|ArrayableInterface|array $props = []): ResponseInterface
+    {
+        $component = $this->componentToString($component);
+        $props = $this->propsToArray($props);
+
+        $page = new Page(
+            component: $component,
+            shared: $this->sharedProps,
+            props: $props,
+            url: $this->getUrl(),
+            version: $this->getVersion(),
+            clearHistory: (bool) $this->session->pull(SessionKey::ClearHistory->value, false),
+            encryptHistory: $this->encryptHistory,
+        );
+        return $this->responseFactory->createResponse(
+            request: $this->request,
+            page: $page,
+            rootView: $this->rootView,
+        );
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function location(string $url): PsrResponseInterface
+    {
+        if ($this->request->hasHeader(Header::Inertia->value)) {
+            return $this->psrResponseFactory
+                ->createResponse(409)
+                ->withHeader(Header::Location->value, $url);
+        }
+        return $this->psrResponseFactory
+            ->createResponse(302)
+            ->withHeader('Location', $url);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function flash(BackedEnum|UnitEnum|array|string $key, mixed $value = null): InertiaInterface
+    {
+        $this->flash->flash($key, $value);
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function back(int $status = 302, array $headers = [], string|false $fallback = false): PsrResponseInterface
+    {
+        $referer = $this->request->getHeaderLine('Referer');
+
+        $url = $referer !== '' ? $referer : ($fallback !== false ? $fallback : '/');
+
+        $response = $this->psrResponseFactory
+            ->createResponse($status)
+            ->withHeader('Location', $url);
+
+        foreach ($headers as $name => $value) {
+            $response = $response->withHeader($name, $value);
+        }
+
+        return $response;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function getFlashed(): array
+    {
+        return $this->flash->getFlashed();
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function redirect(string $url): PsrResponseInterface
+    {
+        return $this->psrResponseFactory
+            ->createResponse(303)
+            ->withHeader('Location', $url);
+    }
+
+    protected function getUrl(): string
+    {
+        if ($this->urlResolver === null) {
+            return $this->request->getRequestTarget();
+        }
+
+        $url = ($this->urlResolver)($this->request);
+        return (string) $url;
+    }
+
+    protected function componentToString(BackedEnum|UnitEnum|string $component): string
+    {
+        return match (true) {
+            $component instanceof BackedEnum => (string) $component->value,
+            $component instanceof UnitEnum => $component->name,
+            default => $component,
+        };
+    }
+
+    protected function propsToArray(ProvidesInertiaPropertiesInterface|ArrayableInterface|array $props): array
+    {
+        return match (true) {
+            $props instanceof ProvidesInertiaPropertiesInterface => [$props],
+            $props instanceof ArrayableInterface => $props->toArray(),
+            default => $props,
+        };
+    }
+}

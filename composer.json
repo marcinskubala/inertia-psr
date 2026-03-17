@@ -1,0 +1,60 @@
+{
+    "name": "maskulabs/inertia-psr",
+    "description": "PSR-based Inertia helpers and middleware integration for PHP applications",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "inertia",
+        "inertiajs",
+        "inertia.js",
+        "psr",
+        "middleware",
+        "php"
+    ],
+    "homepage": "https://github.com/maskulabs/inertia-psr",
+    "support": {
+        "issues": "https://github.com/maskulabs/inertia-psr/issues",
+        "source": "https://github.com/maskulabs/inertia-psr"
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "require": {
+        "php": "^8.5",
+        "ext-curl": "*",
+        "psr/http-server-middleware": "^1.0",
+        "yiisoft/arrays": "^3.2",
+        "yiisoft/json": "^1.1"
+    },
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.94",
+        "httpsoft/http-message": "^1.1",
+        "phpunit/phpunit": "^12.5",
+        "rector/rector": "^2.3",
+        "vimeo/psalm": "^6.15",
+        "yiisoft/code-style": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "MaskuLabs\\InertiaPsr\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "MaskuLabs\\InertiaPsr\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "infection/extension-installer": true
+        }
+    },
+    "scripts": {
+        "test": "phpunit tests",
+        "cs": "php-cs-fixer fix --dry-run --diff --verbose",
+        "cs-fix": "php-cs-fixer fix",
+        "rector": "rector process --dry-run",
+        "rector-fix": "rector process",
+        "psalm": "psalm"
+    }
+}

@@ -1,0 +1,142 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MaskuLabs\InertiaPsr\Middleware;
+
+use Closure;
+use MaskuLabs\InertiaPsr\Flash\FlashInterface;
+use MaskuLabs\InertiaPsr\Helper\RequestHelper;
+use MaskuLabs\InertiaPsr\InertiaInterface;
+use MaskuLabs\InertiaPsr\Props\OnceProp;
+use MaskuLabs\InertiaPsr\Session\SessionInterface;
+use MaskuLabs\InertiaPsr\Support\Header;
+use MaskuLabs\InertiaPsr\Support\SessionKey;
+use Psr\Http\Message\ResponseFactoryInterface as PsrResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+use function in_array;
+
+/** @psalm-suppress ClassMustBeFinal */
+class Middleware implements MiddlewareInterface
+{
+    public function __construct(
+        protected InertiaInterface $inertia,
+        protected PsrResponseFactoryInterface $psrResponseFactory,
+        protected FlashInterface $flash,
+        protected SessionInterface $session,
+    ) {}
+
+    /**
+     * Define the props that are shared by default.
+     *
+     * @return array<string, mixed>
+     */
+    public function share(ServerRequestInterface $request): array
+    {
+        return [
+            'errors' => $this->inertia->always(
+                $this->resolveValidationErrors($request),
+            ),
+        ];
+    }
+
+    /**
+     * Define the props that are shared once and remembered across navigations.
+     *
+     * @return array<string, Closure|OnceProp>
+     */
+    public function shareOnce(ServerRequestInterface $request): array
+    {
+        return [];
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
+    {
+        $this->inertia->share(
+            $this->share($request),
+        );
+
+        foreach ($this->shareOnce($request) as $key => $value) {
+            match (true) {
+                $value instanceof OnceProp => $this->inertia->share($key, $value),
+                default => $this->inertia->shareOnce($key, $value),
+            };
+        }
+
+        $response = $handler
+            ->handle($request)
+            ->withHeader('Vary', Header::Inertia->value);
+
+        if ($this->isRedirect($response)) {
+            $this->reflash($request);
+        }
+
+        if (!RequestHelper::isInertia($request)) {
+            return $response;
+        }
+
+        if ($request->getMethod() === 'GET' && $request->getHeaderLine(Header::Version->value) !== $this->inertia->getVersion()) {
+            $response = $this->onVersionChange($request, $response);
+        }
+
+        $bodySize = $response->getBody()->getSize();
+        if ($response->getStatusCode() === 200 && ($bodySize === null || $bodySize === 0)) {
+            $response = $this->onEmptyResponse($request, $response);
+        }
+
+        if ($response->getStatusCode() === 302 && in_array($request->getMethod(), ['PUT', 'PATCH', 'DELETE'])) {
+            $response = $response->withStatus(303);
+        }
+
+        return $response;
+    }
+
+    /**
+     * Handle empty responses.
+     */
+    public function onEmptyResponse(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        return $this->inertia->back();
+    }
+
+    /**
+     * Handle version changes.
+     */
+    public function onVersionChange(ServerRequestInterface $serverRequest, ResponseInterface $response): ResponseInterface
+    {
+        $this->flash->reflash();
+        return $this->inertia->location((string) $serverRequest->getUri());
+    }
+
+    /**
+     * Resolves and prepares validation errors in such
+     * a way that they are easier to use client-side.
+     */
+    public function resolveValidationErrors(ServerRequestInterface $request): object
+    {
+        $errors = $this->flash->get('errors') ?: [];
+        return (object) $errors;
+    }
+
+    /**
+     * Reflash the session data for the next request.
+     */
+    protected function reflash(ServerRequestInterface $request): void
+    {
+        if ($flashed = $this->inertia->getFlashed()) {
+            $this->flash->set(SessionKey::FlashData->value, $flashed);
+        }
+    }
+
+    protected function isRedirect(ResponseInterface $response): bool
+    {
+        return in_array($response->getStatusCode(), [201, 301, 302, 303, 307, 308], true);
+    }
+}

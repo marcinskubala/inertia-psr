@@ -1,0 +1,149 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MaskuLabs\InertiaPsr\Ssr;
+
+use CurlHandle;
+use Yiisoft\Json\Json;
+use JsonException;
+
+use const CURLINFO_HTTP_CODE;
+use const CURLOPT_HTTPHEADER;
+use const CURLOPT_POST;
+use const CURLOPT_POSTFIELDS;
+use const CURLOPT_RETURNTRANSFER;
+use const CURLOPT_NOBODY;
+use const CURLOPT_TIMEOUT;
+use const CURLOPT_URL;
+
+/** @psalm-suppress ClassMustBeFinal */
+class HttpGateway implements GatewayInterface, HasHealthCheckInterface
+{
+    public function __construct(
+        protected bool $enabled = false,
+        protected bool $devMode = true,
+        protected string $url = 'http://127.0.0.1:13714',
+    ) {}
+
+    /**
+     * @inheritDoc
+     * @throws JsonException
+     * @throws Exception
+     */
+    public function dispatch(array $page): ?Response
+    {
+        if (!$this->shouldDispatch()) {
+            return null;
+        }
+
+        $path = $this->devMode ? '/__inertia_ssr' : '/render';
+
+        $ch = $this->createCurlHandle();
+        curl_setopt($ch, CURLOPT_URL, $this->getUrl($path));
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, Json::encode($page));
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        $response  = curl_exec($ch);
+
+        if ($response === false) {
+            $error = curl_error($ch);
+            $code = curl_errno($ch);
+            unset($ch);
+            $this->handleRequestFailure($error, $code);
+        }
+
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+
+        /** @var string $response */
+
+        if ($status >= 400) {
+            /** @var array<string, string|null>|null $error */
+            $error = json_decode($response, true);
+            $this->handleRenderFailure($page, $error);
+        }
+
+        return Response::createFromServerResponse($response);
+    }
+
+    /**
+     * Determine if the SSR server is healthy.
+     * @throws Exception
+     */
+    public function isHealthy(): bool
+    {
+        $ch = $this->createCurlHandle();
+        curl_setopt($ch, CURLOPT_URL, $this->getUrl('/health'));
+        curl_setopt($ch, CURLOPT_NOBODY, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 1);
+        curl_exec($ch);
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+
+        return $status === 200;
+    }
+
+    /**
+     * Get the complete SSR URL by combining the base URL with the given path.
+     */
+    public function getUrl(string $path): string
+    {
+        $url = rtrim($this->url, '/');
+        $path = ltrim($path, '/');
+        return $url . '/' . $path;
+    }
+
+    /**
+     * Determine if the page should be dispatched to the SSR engine.
+     */
+    protected function shouldDispatch(): bool
+    {
+        return $this->enabled;
+    }
+
+    /**
+     * @throws Exception
+     */
+    protected function createCurlHandle(): CurlHandle
+    {
+        $handle = curl_init();
+
+        if ($handle === false) {
+            throw new Exception('Unable to initialize cURL handle');
+        }
+
+        return $handle;
+    }
+
+    /**
+     * @throws Exception
+     */
+    protected function handleRequestFailure(string $error, int $code): void
+    {
+        throw new Exception("cURL error ($code): $error");
+    }
+
+    /**
+     * Handle an SSR rendering failure.
+     *
+     * @param array<string, mixed> $page
+     * @param array<string, string|null>|null $error
+     *
+     * @throws Exception
+     */
+    protected function handleRenderFailure(array $page, ?array $error): void
+    {
+        $event = new RenderFailed(
+            page: $page,
+            error: $error['error'] ?? 'Unknown SSR error',
+            type: ErrorType::fromString($error['type'] ?? null),
+            hint: $error['hint'] ?? null,
+            browserApi: $error['browserApi'] ?? null,
+            stack: $error['stack'] ?? null,
+            sourceLocation: $error['sourceLocation'] ?? null,
+        );
+        throw Exception::fromEvent($event);
+    }
+}
