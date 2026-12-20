@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Ssr;
 
+use Closure;
 use CurlHandle;
 use Yiisoft\Json\Json;
 use JsonException;
@@ -18,10 +19,10 @@ use const CURLOPT_TIMEOUT;
 use const CURLOPT_URL;
 
 /** @psalm-suppress ClassMustBeFinal */
-class HttpGateway implements GatewayInterface, HasHealthCheckInterface
+class HttpGateway implements DisablesSsrInterface, GatewayInterface, HasHealthCheckInterface
 {
     public function __construct(
-        protected bool $enabled = false,
+        protected Closure|bool $enabled = false,
         protected bool $devMode = true,
         protected string $url = 'http://127.0.0.1:13714',
     ) {}
@@ -69,6 +70,16 @@ class HttpGateway implements GatewayInterface, HasHealthCheckInterface
     }
 
     /**
+     * @inheritDoc
+     */
+    public function disable(Closure|bool $condition): void
+    {
+        $this->enabled = $condition instanceof Closure
+            ? static fn(): bool => !$condition()
+            : !$condition;
+    }
+
+    /**
      * Determine if the SSR server is healthy.
      * @throws Exception
      */
@@ -100,7 +111,9 @@ class HttpGateway implements GatewayInterface, HasHealthCheckInterface
      */
     protected function shouldDispatch(): bool
     {
-        return $this->enabled;
+        return $this->enabled instanceof Closure
+            ? (bool) ($this->enabled)()
+            : $this->enabled;
     }
 
     /**

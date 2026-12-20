@@ -6,6 +6,7 @@ namespace MaskuLabs\InertiaPsr;
 
 use BackedEnum;
 use Closure;
+use LogicException;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
@@ -65,6 +66,13 @@ interface InertiaInterface
     public function resolveUrlUsing(?Closure $urlResolver = null): InertiaInterface;
 
     /**
+     * Set or reset the component transformer. The callback receives the original
+     * component (string or enum) and may return a string, an enum, or null to
+     * retain the original component.
+     */
+    public function transformComponentUsing(?Closure $componentTransformer = null): InertiaInterface;
+
+    /**
      * Clear the browser history on the next visit.
      */
     public function clearHistory(): InertiaInterface;
@@ -78,6 +86,13 @@ interface InertiaInterface
      * Encrypt the browser history.
      */
     public function encryptHistory(bool $encrypt = true): InertiaInterface;
+
+    /**
+     * Disable server-side rendering, optionally based on a condition.
+     *
+     * @throws LogicException If no compatible SSR gateway is configured.
+     */
+    public function disableSsr(Closure|bool $condition = true): InertiaInterface;
 
     /**
      * Create an optional property.

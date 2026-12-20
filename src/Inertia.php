@@ -6,6 +6,8 @@ namespace MaskuLabs\InertiaPsr;
 
 use BackedEnum;
 use Closure;
+use InvalidArgumentException;
+use LogicException;
 use MaskuLabs\InertiaPsr\Flash\Flash;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
@@ -20,6 +22,8 @@ use MaskuLabs\InertiaPsr\Response\ResponseInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
+use MaskuLabs\InertiaPsr\Ssr\DisablesSsrInterface;
+use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
 use Psr\Http\Message\ResponseFactoryInterface as PsrResponseFactoryInterface;
@@ -30,6 +34,7 @@ use Yiisoft\Arrays\ArrayableInterface;
 use Yiisoft\Arrays\ArrayHelper;
 
 use function is_array;
+use function is_string;
 
 /** @psalm-suppress ClassMustBeFinal */
 class Inertia implements InertiaInterface
@@ -39,6 +44,7 @@ class Inertia implements InertiaInterface
     protected Closure|string|null $version = null;
     protected bool $encryptHistory = false;
     protected ?Closure $urlResolver = null;
+    protected ?Closure $componentTransformer = null;
 
     public function __construct(
         protected ServerRequestInterface $request,
@@ -47,6 +53,7 @@ class Inertia implements InertiaInterface
         protected SessionInterface $session,
         protected CallableResolverInterface $callableResolver,
         protected Flash $flash,
+        protected ?GatewayInterface $gateway = null,
     ) {}
 
     /**
@@ -127,6 +134,15 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
+    public function transformComponentUsing(?Closure $componentTransformer = null): InertiaInterface
+    {
+        $this->componentTransformer = $componentTransformer;
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function clearHistory(): InertiaInterface
     {
         $this->session->set(SessionKey::ClearHistory->value, true);
@@ -148,6 +164,19 @@ class Inertia implements InertiaInterface
     public function encryptHistory(bool $encrypt = true): InertiaInterface
     {
         $this->encryptHistory = $encrypt;
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function disableSsr(Closure|bool $condition = true): InertiaInterface
+    {
+        if (!$this->gateway instanceof DisablesSsrInterface) {
+            throw new LogicException('The configured SSR gateway does not support disabling server-side rendering conditionally.');
+        }
+
+        $this->gateway->disable($condition);
         return $this;
     }
 
@@ -238,6 +267,7 @@ class Inertia implements InertiaInterface
      */
     public function render(BackedEnum|UnitEnum|string $component, ProvidesInertiaPropertiesInterface|ArrayableInterface|array $props = []): ResponseInterface
     {
+        $component = $this->transformComponent($component);
         $component = $this->componentToString($component);
         $props = $this->propsToArray($props);
 
@@ -328,6 +358,21 @@ class Inertia implements InertiaInterface
 
         $url = ($this->urlResolver)($this->request);
         return (string) $url;
+    }
+
+    protected function transformComponent(BackedEnum|UnitEnum|string $component): BackedEnum|UnitEnum|string
+    {
+        if ($this->componentTransformer === null) {
+            return $component;
+        }
+
+        $transformed = ($this->componentTransformer)($component) ?? $component;
+
+        if (!is_string($transformed) && !$transformed instanceof UnitEnum) {
+            throw new InvalidArgumentException('The component transformer must return a string, an enum, or null.');
+        }
+
+        return $transformed;
     }
 
     protected function componentToString(BackedEnum|UnitEnum|string $component): string

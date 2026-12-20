@@ -6,6 +6,8 @@ namespace MaskuLabs\InertiaPsr\Tests;
 
 use HttpSoft\Message\ResponseFactory as PsrResponseFactory;
 use HttpSoft\Message\ServerRequest;
+use InvalidArgumentException;
+use LogicException;
 use MaskuLabs\InertiaPsr\Flash\Flash;
 use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 use MaskuLabs\InertiaPsr\Inertia;
@@ -21,10 +23,16 @@ use MaskuLabs\InertiaPsr\Response\ResponseInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
+use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
+use MaskuLabs\InertiaPsr\Ssr\HttpGateway;
+use MaskuLabs\InertiaPsr\Ssr\Middleware as SsrMiddleware;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use UnitEnum;
 use Yiisoft\Arrays\ArrayableInterface;
 use Yiisoft\Arrays\ArrayableTrait;
 
@@ -324,6 +332,143 @@ final class InertiaTest extends TestCase
         $this->assertSame($response, $inertia->render(TestUnitEnum::Dashboard));
     }
 
+    #[DataProvider('componentTransformCases')]
+    public function test_render_transforms_component(string|UnitEnum $component, string|UnitEnum|null $transformed, string $expected): void
+    {
+        $response = $this->createStub(ResponseInterface::class);
+        $responseFactory = $this->createMock(ResponseFactoryInterface::class);
+        $responseFactory
+            ->expects($this->once())
+            ->method('createResponse')
+            ->with(
+                $this->anything(),
+                $this->callback(static fn(Page $page): bool => $page->component === $expected),
+                $this->anything(),
+            )
+            ->willReturn($response);
+
+        $inertia = $this->createInertia(responseFactory: $responseFactory);
+        $calls = 0;
+        $result = $inertia->transformComponentUsing(
+            function (string|UnitEnum $name) use ($component, $transformed, &$calls): string|UnitEnum|null {
+                $this->assertSame($component, $name);
+                $calls++;
+                return $transformed;
+            },
+        );
+
+        $this->assertSame($inertia, $result);
+        $this->assertSame(0, $calls);
+        $this->assertSame($response, $inertia->render($component));
+        $this->assertSame(1, $calls);
+    }
+
+    public static function componentTransformCases(): iterable
+    {
+        yield 'string to string' => ['Dashboard', 'Dashboard/Page', 'Dashboard/Page'];
+        yield 'unit enum to string' => [TestUnitEnum::Dashboard, 'Dashboard/Page', 'Dashboard/Page'];
+        yield 'backed enum to string' => [TestBackedEnum::Users, 'Users/Page', 'Users/Page'];
+        yield 'string to backed enum' => ['Users', TestBackedEnum::Users, 'Users/Index'];
+        yield 'string to unit enum' => ['Home', TestUnitEnum::Dashboard, 'Dashboard'];
+        yield 'null retains original string' => ['Dashboard', null, 'Dashboard'];
+        yield 'null retains original enum' => [TestBackedEnum::Users, null, 'Users/Index'];
+    }
+
+    public function test_component_transformer_can_be_reset(): void
+    {
+        $response = $this->createStub(ResponseInterface::class);
+        $responseFactory = $this->createMock(ResponseFactoryInterface::class);
+        $responseFactory
+            ->expects($this->once())
+            ->method('createResponse')
+            ->with(
+                $this->anything(),
+                $this->callback(static fn(Page $page): bool => $page->component === 'Dashboard'),
+                $this->anything(),
+            )
+            ->willReturn($response);
+
+        $inertia = $this->createInertia(responseFactory: $responseFactory);
+        $inertia->transformComponentUsing(static fn(): string => 'OtherPage');
+        $inertia->transformComponentUsing();
+
+        $this->assertSame($response, $inertia->render('Dashboard'));
+    }
+
+    public function test_component_transformer_rejects_an_invalid_return_value(): void
+    {
+        $inertia = $this->createInertia();
+        $inertia->transformComponentUsing(static fn(): array => []);
+
+        $this->expectException(InvalidArgumentException::class);
+        $inertia->render('Dashboard');
+    }
+
+    public function test_disable_ssr_delegates_to_gateway(): void
+    {
+        $gateway = $this->createMock(HttpGateway::class);
+        $condition = static fn(): bool => true;
+        $gateway
+            ->expects($this->once())
+            ->method('disable')
+            ->with($condition);
+
+        $inertia = $this->createInertia(gateway: $gateway);
+
+        $this->assertSame($inertia, $inertia->disableSsr($condition));
+    }
+
+    public function test_disable_ssr_rejects_unsupported_gateway(): void
+    {
+        $inertia = $this->createInertia(gateway: $this->createStub(GatewayInterface::class));
+
+        $this->expectException(LogicException::class);
+        $inertia->disableSsr();
+    }
+
+    public function test_disable_ssr_requires_a_configured_gateway(): void
+    {
+        $inertia = $this->createInertia();
+
+        $this->expectException(LogicException::class);
+        $inertia->disableSsr();
+    }
+
+    public function test_disable_ssr_skips_rendering_in_ssr_middleware(): void
+    {
+        $request = new ServerRequest(method: 'GET', uri: '/dashboard');
+        $gateway = $this->getMockBuilder(HttpGateway::class)
+            ->setConstructorArgs([true])
+            ->onlyMethods(['createCurlHandle'])
+            ->getMock();
+        $gateway->expects($this->never())->method('createCurlHandle');
+
+        $response = $this->createMock(ResponseInterface::class);
+        $response->method('getPageData')->willReturn(['component' => 'Dashboard']);
+        $response->expects($this->never())->method('withViewData');
+
+        $responseFactory = $this->createStub(ResponseFactoryInterface::class);
+        $responseFactory->method('createResponse')->willReturn($response);
+
+        $inertia = $this->createInertia(
+            request: $request,
+            responseFactory: $responseFactory,
+            gateway: $gateway,
+        );
+
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler
+            ->expects($this->once())
+            ->method('handle')
+            ->with($request)
+            ->willReturnCallback(static function () use ($inertia): ResponseInterface {
+                $inertia->disableSsr();
+                return $inertia->render('Dashboard');
+            });
+
+        $this->assertSame($response, new SsrMiddleware($gateway)->process($request, $handler));
+    }
+
     public function test_render_uses_backed_enum_component_value(): void
     {
         $response = $this->createMock(ResponseInterface::class);
@@ -525,6 +670,7 @@ final class InertiaTest extends TestCase
         ?SessionInterface $session = null,
         ?Flash $flash = null,
         ?CallableResolverInterface $callableResolver = null,
+        ?GatewayInterface $gateway = null,
     ): Inertia {
         return new Inertia(
             request: $request ?? new ServerRequest(method: 'GET', uri: '/dashboard'),
@@ -533,6 +679,7 @@ final class InertiaTest extends TestCase
             session: $session ?? $this->createStub(SessionInterface::class),
             callableResolver: $callableResolver ?? $this->createMock(CallableResolverInterface::class),
             flash: $flash ?? new Flash($this->createMock(FlashInterface::class)),
+            gateway: $gateway,
         );
     }
 }
