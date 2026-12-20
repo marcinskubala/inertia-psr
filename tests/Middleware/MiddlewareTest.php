@@ -374,7 +374,7 @@ final class MiddlewareTest extends TestCase
             ->with(['errors' => $alwaysProp]);
 
         $inertia
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('getVersion')
             ->willReturn('new-version');
 
@@ -398,8 +398,12 @@ final class MiddlewareTest extends TestCase
 
         $result = $middleware->process($request, $handler);
 
-        $this->assertSame($locationResponse, $result);
+        $this->assertSame(409, $result->getStatusCode());
+        $this->assertSame('/users', $result->getHeaderLine(Header::Location->value));
+        $this->assertSame('new-version', $result->getHeaderLine(Header::Version->value));
+        $this->assertSame('', (string) $result->getBody());
         $this->assertFalse($result->hasHeader(Header::Redirect->value));
+        $this->assertFalse($locationResponse->hasHeader(Header::Version->value));
     }
 
     public static function versionChangeResponseCases(): array
@@ -582,7 +586,7 @@ final class MiddlewareTest extends TestCase
     {
         $request = new ServerRequest(method: 'GET', uri: '/dashboard');
         $response = new Response();
-        $locationResponse = new Response(statusCode: 409);
+        $locationResponse = new Response(statusCode: 409)->withHeader(Header::Location->value, '/dashboard');
 
         $inertia = $this->createMock(InertiaInterface::class);
         $flash = $this->createMock(FlashInterface::class);
@@ -590,6 +594,11 @@ final class MiddlewareTest extends TestCase
         $flash
             ->expects($this->once())
             ->method('reflash');
+
+        $inertia
+            ->expects($this->once())
+            ->method('getVersion')
+            ->willReturn('new-version');
 
         $inertia
             ->expects($this->once())
@@ -604,7 +613,12 @@ final class MiddlewareTest extends TestCase
             $this->createStub(SessionInterface::class),
         );
 
-        $this->assertSame($locationResponse, $middleware->onVersionChange($request, $response));
+        $result = $middleware->onVersionChange($request, $response);
+
+        $this->assertSame(409, $result->getStatusCode());
+        $this->assertSame('/dashboard', $result->getHeaderLine(Header::Location->value));
+        $this->assertSame('new-version', $result->getHeaderLine(Header::Version->value));
+        $this->assertFalse($locationResponse->hasHeader(Header::Version->value));
     }
 
     public function test_on_empty_response_returns_inertia_back_response(): void

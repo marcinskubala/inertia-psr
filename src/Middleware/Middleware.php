@@ -126,7 +126,8 @@ class Middleware implements MiddlewareInterface
     public function onVersionChange(ServerRequestInterface $serverRequest, ResponseInterface $response): ResponseInterface
     {
         $this->flash->reflash();
-        return $this->inertia->location((string) $serverRequest->getUri());
+        return $this->inertia->location((string) $serverRequest->getUri())
+            ->withHeader(Header::Version->value, $this->inertia->getVersion());
     }
 
     /**
