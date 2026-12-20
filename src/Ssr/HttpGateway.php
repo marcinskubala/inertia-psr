@@ -16,15 +16,20 @@ use const CURLOPT_POSTFIELDS;
 use const CURLOPT_RETURNTRANSFER;
 use const CURLOPT_NOBODY;
 use const CURLOPT_TIMEOUT;
+use const CURLOPT_TIMEOUT_MS;
 use const CURLOPT_URL;
 
 /** @psalm-suppress ClassMustBeFinal */
-class HttpGateway implements DisablesSsrInterface, GatewayInterface, HasHealthCheckInterface
+class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterface, GatewayInterface, HasHealthCheckInterface
 {
+    /** @var (Closure(CurlHandle): void)|null */
+    protected ?Closure $requestConfigurator = null;
+
     public function __construct(
         protected Closure|bool $enabled = false,
         protected bool $devMode = true,
         protected string $url = 'http://127.0.0.1:13714',
+        protected ?float $timeout = null,
     ) {}
 
     /**
@@ -46,6 +51,7 @@ class HttpGateway implements DisablesSsrInterface, GatewayInterface, HasHealthCh
         curl_setopt($ch, CURLOPT_POSTFIELDS, Json::encode($page));
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        $this->configureRequest($ch);
         $response  = curl_exec($ch);
 
         if ($response === false) {
@@ -89,11 +95,34 @@ class HttpGateway implements DisablesSsrInterface, GatewayInterface, HasHealthCh
         curl_setopt($ch, CURLOPT_URL, $this->getUrl('/health'));
         curl_setopt($ch, CURLOPT_NOBODY, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 1);
+        $this->configureRequest($ch);
         curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         unset($ch);
 
         return $status === 200;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function configureRequestUsing(?Closure $callback = null): void
+    {
+        $this->requestConfigurator = $callback;
+    }
+
+    /**
+     * Apply the configured timeout and request customization.
+     */
+    protected function configureRequest(CurlHandle $handle): void
+    {
+        if ($this->timeout !== null) {
+            curl_setopt($handle, CURLOPT_TIMEOUT_MS, (int) ceil($this->timeout * 1000));
+        }
+
+        if ($this->requestConfigurator !== null) {
+            ($this->requestConfigurator)($handle);
+        }
     }
 
     /**

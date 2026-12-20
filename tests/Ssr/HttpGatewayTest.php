@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace MaskuLabs\InertiaPsr\Tests\Ssr;
 
 use Closure;
+use CurlHandle;
 use MaskuLabs\InertiaPsr\Ssr\Exception;
 use MaskuLabs\InertiaPsr\Ssr\HttpGateway;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 final class HttpGatewayTest extends TestCase
 {
@@ -109,4 +111,60 @@ final class HttpGatewayTest extends TestCase
 
         $gateway->dispatch(['component' => 'Dashboard']);
     }
+
+    #[DataProvider('requestTypes')]
+    public function test_request_configurator_runs_before_sending_request(bool $healthCheck): void
+    {
+        $gateway = new HttpGateway(enabled: true, timeout: 2.5);
+        $gateway->configureRequestUsing(static function (CurlHandle $handle): void {
+            curl_setopt($handle, CURLOPT_TIMEOUT, 3);
+
+            // Stop before performing an actual network request.
+            throw new RuntimeException('Request configured');
+        });
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Request configured');
+
+        if ($healthCheck) {
+            $gateway->isHealthy();
+        } else {
+            $gateway->dispatch(['component' => 'Dashboard']);
+        }
+    }
+
+    public static function requestTypes(): iterable
+    {
+        yield 'render' => [false];
+        yield 'health' => [true];
+    }
+
+    public function test_request_configurator_can_be_replaced_and_reset(): void
+    {
+        $gateway = new class extends HttpGateway {
+            public function configure(CurlHandle $handle): void
+            {
+                $this->configureRequest($handle);
+            }
+        };
+        $handle = curl_init();
+        $this->assertInstanceOf(CurlHandle::class, $handle);
+
+        $calls = [];
+        $gateway->configureRequestUsing(static function (CurlHandle $handle) use (&$calls): void {
+            $calls[] = 'first';
+        });
+        $gateway->configure($handle);
+
+        $gateway->configureRequestUsing(static function (CurlHandle $handle) use (&$calls): void {
+            $calls[] = 'second';
+        });
+        $gateway->configure($handle);
+
+        $gateway->configureRequestUsing();
+        $gateway->configure($handle);
+
+        $this->assertSame(['first', 'second'], $calls);
+    }
+
 }

@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace MaskuLabs\InertiaPsr\Middleware;
 
 use Closure;
+use LogicException;
 use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 use MaskuLabs\InertiaPsr\Helper\RequestHelper;
 use MaskuLabs\InertiaPsr\InertiaInterface;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
+use MaskuLabs\InertiaPsr\Response\ResponseInterface as InertiaResponseInterface;
+use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
@@ -30,7 +33,12 @@ class Middleware implements MiddlewareInterface
         protected FlashInterface $flash,
         protected SessionInterface $session,
         protected ?RequestRecorderInterface $recorder = null,
-    ) {}
+        protected bool $storePreviousUrl = false,
+    ) {
+        if ($storePreviousUrl && !$session instanceof PreviousLocationInterface) {
+            throw new LogicException('Storing previous URLs requires a session implementing PreviousLocationInterface.');
+        }
+    }
 
     /**
      * Define the props that are shared by default.
@@ -84,6 +92,10 @@ class Middleware implements MiddlewareInterface
             return $response;
         }
 
+        if ($this->shouldStoreCurrentUrl($request, $response)) {
+            $this->storeCurrentUrl($request);
+        }
+
         if ($request->getMethod() === 'GET' && $request->getHeaderLine(Header::Version->value) !== $this->inertia->getVersion()) {
             $response = $this->onVersionChange($request, $response);
         }
@@ -102,6 +114,40 @@ class Middleware implements MiddlewareInterface
         }
 
         return $response;
+    }
+
+    /**
+     * Determine if this Inertia visit should update the previous location.
+     */
+    public function shouldStoreCurrentUrl(ServerRequestInterface $request, ResponseInterface $response): bool
+    {
+        return $this->storePreviousUrl
+            && $this->session instanceof PreviousLocationInterface
+            && RequestHelper::isInertia($request)
+            && $request->getMethod() === 'GET'
+            && $request->getHeaderLine('X-Requested-With') === 'XMLHttpRequest'
+            && !RequestHelper::isPrefetch($request)
+            && !$this->isPartialReload($request, $response);
+    }
+
+    /**
+     * Store the current URL in the session.
+     */
+    protected function storeCurrentUrl(ServerRequestInterface $request): void
+    {
+        if ($this->session instanceof PreviousLocationInterface) {
+            $this->session->storePreviousLocation($request);
+        }
+    }
+
+    /**
+     * Determine if the request reloads the same component that was rendered.
+     */
+    protected function isPartialReload(ServerRequestInterface $request, ResponseInterface $response): bool
+    {
+        return $request->getHeaderLine(Header::PartialComponent->value) !== ''
+            && $response instanceof InertiaResponseInterface
+            && RequestHelper::isPartial($request, $response->getPage()->component);
     }
 
     /**

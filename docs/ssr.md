@@ -52,6 +52,7 @@ Constructor options:
 | `enabled` | `false` | Boolean or closure determining whether SSR is enabled. A closure is evaluated when dispatching. |
 | `devMode` | `true` | Selects the Vite development endpoint instead of the production endpoint. |
 | `url` | `http://127.0.0.1:13714` | Base URL of the SSR engine, without the render endpoint suffix. |
+| `timeout` | `null` | Optional request timeout in seconds (fractional seconds are supported). |
 
 The gateway sends the resolved page object as JSON in a POST request to
 `/__inertia_ssr` in development or `/render` in production.
@@ -146,7 +147,34 @@ The method requires a configured gateway implementing
 Applications that do not use SSR can omit both the gateway argument and the
 SSR middleware.
 
-## 6. Health checks and error handling
+## 6. Customize SSR HTTP requests
+
+Use the `timeout` constructor option to set a timeout for both rendering and
+health checks. If it is null, the gateway retains its existing defaults:
+no explicit render timeout and a one-second health check timeout.
+
+Use the Inertia service to customize the cURL request after the gateway has
+set its default options and before it sends the request:
+
+```php
+$inertia->configureSsrRequestUsing(static function (CurlHandle $handle): void {
+    curl_setopt($handle, CURLOPT_CONNECTTIMEOUT, 2);
+    curl_setopt($handle, CURLOPT_TIMEOUT, 5);
+});
+```
+
+The callback receives a mutable `CurlHandle` for both render and health
+requests. It can override options such as timeouts or headers. When replacing
+headers, preserve any defaults needed for rendering (such as
+`Content-Type: application/json`).
+
+Calling `configureSsrRequestUsing()` or passing null removes the callback;
+the constructor's timeout remains in effect. The method requires a gateway
+implementing `ConfiguresSsrRequestsInterface`, otherwise it throws a
+`LogicException`. Scope request-specific customization to the current
+request, as with conditional SSR.
+
+## 7. Health checks and error handling
 
 The built-in gateway implements `HasHealthCheckInterface`.
 In production, check whether the SSR server is reachable:
@@ -170,7 +198,7 @@ component, error type, hint and source location. Invalid JSON may also
 produce a `JsonException`. Handle these exceptions in your application's
 error-handling layer.
 
-## 7. Use a custom gateway
+## 8. Use a custom gateway
 
 To replace the HTTP transport, implement `Ssr\GatewayInterface`:
 
@@ -178,6 +206,8 @@ To replace the HTTP transport, implement `Ssr\GatewayInterface`:
   body, or null to leave the page unrendered.
 - Implement `Ssr\DisablesSsrInterface` if the gateway should support
   `InertiaInterface::disableSsr()`.
+- Implement `Ssr\ConfiguresSsrRequestsInterface` if the gateway should support
+  `InertiaInterface::configureSsrRequestUsing()`.
 - Implement `Ssr\HasHealthCheckInterface` if the gateway exposes a health check.
 
 Register the custom gateway in place of `HttpGateway`, using the same

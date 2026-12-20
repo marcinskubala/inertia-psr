@@ -22,7 +22,9 @@ use MaskuLabs\InertiaPsr\Response\ResponseFactoryInterface;
 use MaskuLabs\InertiaPsr\Response\ResponseInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
+use MaskuLabs\InertiaPsr\Ssr\ConfiguresSsrRequestsInterface;
 use MaskuLabs\InertiaPsr\Ssr\DisablesSsrInterface;
 use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
@@ -187,6 +189,19 @@ class Inertia implements InertiaInterface
     }
 
     /**
+     * @inheritDoc
+     */
+    public function configureSsrRequestUsing(?Closure $callback = null): InertiaInterface
+    {
+        if (!$this->gateway instanceof ConfiguresSsrRequestsInterface) {
+            throw new LogicException('The configured SSR gateway does not support configuring SSR requests.');
+        }
+
+        $this->gateway->configureRequestUsing($callback);
+        return $this;
+    }
+
+    /**
      * Exclude the given paths from server-side rendering.
      *
      * @param  array<int, string>|string  $paths
@@ -327,7 +342,15 @@ class Inertia implements InertiaInterface
     {
         $referer = $this->request->getHeaderLine('Referer');
 
-        $url = $referer !== '' ? $referer : ($fallback !== false ? $fallback : '/');
+        $url = $referer;
+
+        if ($url === '' && $this->session instanceof PreviousLocationInterface) {
+            $url = $this->session->getPreviousUrl() ?? '';
+        }
+
+        if ($url === '') {
+            $url = $fallback !== false ? $fallback : '/';
+        }
 
         $response = $this->psrResponseFactory
             ->createResponse($status)

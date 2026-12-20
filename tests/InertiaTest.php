@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Tests;
 
+use Closure;
+use CurlHandle;
 use HttpSoft\Message\ResponseFactory as PsrResponseFactory;
 use HttpSoft\Message\ServerRequest;
 use InvalidArgumentException;
@@ -24,6 +26,7 @@ use MaskuLabs\InertiaPsr\Response\ResponseInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 use MaskuLabs\InertiaPsr\Service\FlashResolver\FlashResolver;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
 use MaskuLabs\InertiaPsr\Ssr\HttpGateway;
@@ -436,6 +439,41 @@ final class InertiaTest extends TestCase
         $inertia->disableSsr();
     }
 
+    public function test_configure_ssr_request_delegates_to_gateway(): void
+    {
+        $gateway = $this->createMock(HttpGateway::class);
+        $configurator = static function (CurlHandle $handle): void {};
+        $callbacks = [];
+        $gateway
+            ->expects($this->exactly(2))
+            ->method('configureRequestUsing')
+            ->willReturnCallback(static function (?Closure $callback) use (&$callbacks): void {
+                $callbacks[] = $callback;
+            });
+
+        $inertia = $this->createInertia(gateway: $gateway);
+
+        $this->assertSame($inertia, $inertia->configureSsrRequestUsing($configurator));
+        $this->assertSame($inertia, $inertia->configureSsrRequestUsing());
+        $this->assertSame([$configurator, null], $callbacks);
+    }
+
+    public function test_configure_ssr_request_rejects_unsupported_gateway(): void
+    {
+        $inertia = $this->createInertia(gateway: $this->createStub(GatewayInterface::class));
+
+        $this->expectException(LogicException::class);
+        $inertia->configureSsrRequestUsing();
+    }
+
+    public function test_configure_ssr_request_requires_a_configured_gateway(): void
+    {
+        $inertia = $this->createInertia();
+
+        $this->expectException(LogicException::class);
+        $inertia->configureSsrRequestUsing();
+    }
+
     public function test_disable_ssr_skips_rendering_in_ssr_middleware(): void
     {
         $request = new ServerRequest(method: 'GET', uri: '/dashboard');
@@ -548,6 +586,42 @@ final class InertiaTest extends TestCase
         $this->assertSame(303, $response->getStatusCode());
         $this->assertSame('/fallback', $response->getHeaderLine('Location'));
         $this->assertSame('value', $response->getHeaderLine('X-Test'));
+    }
+
+    public function test_back_uses_previous_url_when_referer_is_missing(): void
+    {
+        $session = $this->createMock(PreviousLocationInterface::class);
+        $session->expects($this->once())
+            ->method('getPreviousUrl')
+            ->willReturn('https://example.com/users?page=2');
+
+        $inertia = $this->createInertia(session: $session);
+
+        $this->assertSame('https://example.com/users?page=2', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
+    }
+
+    public function test_back_prefers_referer_to_previous_url(): void
+    {
+        $session = $this->createMock(PreviousLocationInterface::class);
+        $session->expects($this->never())->method('getPreviousUrl');
+
+        $inertia = $this->createInertia(
+            request: new ServerRequest()->withHeader('Referer', '/referer'),
+            session: $session,
+        );
+
+        $this->assertSame('/referer', $inertia->back()->getHeaderLine('Location'));
+    }
+
+    public function test_back_uses_fallback_when_session_has_no_previous_url(): void
+    {
+        $session = $this->createStub(PreviousLocationInterface::class);
+        $session->method('getPreviousUrl')->willReturn(null);
+
+        $inertia = $this->createInertia(session: $session);
+
+        $this->assertSame('/fallback', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
+        $this->assertSame('/', $inertia->back()->getHeaderLine('Location'));
     }
 
     public function test_redirect_returns_303_response_with_location_header(): void

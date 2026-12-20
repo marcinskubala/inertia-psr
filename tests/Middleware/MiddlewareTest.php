@@ -12,6 +12,9 @@ use MaskuLabs\InertiaPsr\InertiaInterface;
 use MaskuLabs\InertiaPsr\Middleware\Middleware;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
+use MaskuLabs\InertiaPsr\Response\ResponseInterface as InertiaResponseInterface;
+use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
@@ -20,7 +23,9 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamInterface;
 use Closure;
+use LogicException;
 use stdClass;
 
 final class MiddlewareTest extends TestCase
@@ -336,6 +341,84 @@ final class MiddlewareTest extends TestCase
         $result = $middleware->process($request, $handler);
 
         $this->assertSame(200, $result->getStatusCode());
+    }
+
+    #[DataProvider('previousLocationCases')]
+    public function test_process_stores_previous_location_for_eligible_visits(
+        bool $enabled,
+        string $method,
+        array $headers,
+        ?string $component,
+        bool $expected,
+    ): void {
+        $request = new ServerRequest(method: $method, uri: 'https://example.com/users?page=2');
+        foreach ($headers as $name => $value) {
+            $request = $request->withHeader($name, $value);
+        }
+
+        $response = $this->createStub(InertiaResponseInterface::class);
+        $response->method('withHeader')->willReturnSelf();
+        $response->method('getStatusCode')->willReturn(200);
+        $body = $this->createStub(StreamInterface::class);
+        $body->method('getSize')->willReturn(1);
+        $response->method('getBody')->willReturn($body);
+        $response->method('getPage')->willReturn(new Page(
+            component: $component ?? 'Users',
+            shared: [],
+            props: [],
+            url: '/users?page=2',
+            version: '',
+            clearHistory: false,
+            encryptHistory: false,
+        ));
+
+        $session = $this->createMock(PreviousLocationInterface::class);
+        if ($expected) {
+            $session->expects($this->once())->method('storePreviousLocation')->with($request);
+        } else {
+            $session->expects($this->never())->method('storePreviousLocation');
+        }
+
+        $inertia = $this->createStub(InertiaInterface::class);
+        $inertia->method('getVersion')->willReturn('');
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+        $middleware = new Middleware(
+            $inertia,
+            new ResponseFactory(),
+            $this->createStub(FlashInterface::class),
+            $session,
+            storePreviousUrl: $enabled,
+        );
+
+        $this->assertSame($response, $middleware->process($request, $handler));
+    }
+
+    public static function previousLocationCases(): iterable
+    {
+        $headers = [Header::Inertia->value => 'true', 'X-Requested-With' => 'XMLHttpRequest'];
+
+        yield 'navigation' => [true, 'GET', $headers, null, true];
+        yield 'disabled' => [false, 'GET', $headers, null, false];
+        yield 'ordinary visit' => [true, 'GET', [], null, false];
+        yield 'not AJAX' => [true, 'GET', [Header::Inertia->value => 'true'], null, false];
+        yield 'post' => [true, 'POST', $headers, null, false];
+        yield 'prefetch' => [true, 'GET', $headers + ['Purpose' => 'prefetch'], null, false];
+        yield 'same component' => [true, 'GET', $headers + [Header::PartialComponent->value => 'Users'], 'Users', false];
+        yield 'different component' => [true, 'GET', $headers + [Header::PartialComponent->value => 'Users'], 'Dashboard', true];
+    }
+
+    public function test_storing_previous_urls_requires_a_compatible_session(): void
+    {
+        $this->expectException(LogicException::class);
+
+        new Middleware(
+            $this->createStub(InertiaInterface::class),
+            new ResponseFactory(),
+            $this->createStub(FlashInterface::class),
+            $this->createStub(SessionInterface::class),
+            storePreviousUrl: true,
+        );
     }
 
     #[DataProvider('versionChangeResponseCases')]

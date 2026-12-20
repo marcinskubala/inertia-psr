@@ -6,6 +6,7 @@ namespace MaskuLabs\InertiaPsr;
 
 use BackedEnum;
 use Closure;
+use CurlHandle;
 use LogicException;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
@@ -93,6 +94,14 @@ interface InertiaInterface
      * @throws LogicException If no compatible SSR gateway is configured.
      */
     public function disableSsr(Closure|bool $condition = true): InertiaInterface;
+
+    /**
+     * Customize outgoing SSR requests, or reset the customization with null.
+     *
+     * @param (Closure(CurlHandle): void)|null $callback
+     * @throws LogicException If no compatible SSR gateway is configured.
+     */
+    public function configureSsrRequestUsing(?Closure $callback = null): InertiaInterface;
 
     /**
      * Create an optional property.
