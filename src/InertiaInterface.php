@@ -129,7 +129,7 @@ interface InertiaInterface
      *
      * @param array<array-key, mixed>|ArrayableInterface|ProvidesInertiaPropertiesInterface $props
      */
-    public function render(string $component, array|ArrayableInterface|ProvidesInertiaPropertiesInterface $props = []): ResponseInterface;
+    public function render(BackedEnum|UnitEnum|string $component, array|ArrayableInterface|ProvidesInertiaPropertiesInterface $props = []): ResponseInterface;
 
     /**
      * Create an Inertia location response.
