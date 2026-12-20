@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaskuLabs\InertiaPsr\Service\PropsResolver;
 
 use Closure;
+use JsonSerializable;
 use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Helper\RequestHelper;
 use MaskuLabs\InertiaPsr\Property\PropertyContext;
@@ -457,7 +458,9 @@ class PropsResolver implements PropsResolverInterface
                 $value = $value->toInertiaProperty(new PropertyContext($path, $siblings, $this->request));
             }
 
-            return $this->valueResolver->resolve($value);
+            $value = $this->valueResolver->resolve($value);
+
+            return $value instanceof JsonSerializable ? $value->jsonSerialize() : $value;
         } catch (Throwable $exception) {
             if (!$shouldRescue) {
                 throw $exception;

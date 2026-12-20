@@ -7,6 +7,7 @@ namespace MaskuLabs\InertiaPsr\Tests\Service;
 use Closure;
 use DateTimeImmutable;
 use HttpSoft\Message\ServerRequest;
+use JsonSerializable;
 use MaskuLabs\InertiaPsr\Property\PropertyContext;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertyInterface;
@@ -46,6 +47,84 @@ final class PropsResolverTest extends TestCase
         ]);
 
         $this->assertSame('Jonathan', $page['props']['auth']['user']);
+    }
+
+    public function test_nested_props_in_json_serializable_objects_are_resolved(): void
+    {
+        $dto = new class implements JsonSerializable {
+            public function jsonSerialize(): array
+            {
+                return ['profile' => ['name' => static fn(): string => 'Jonathan']];
+            }
+        };
+
+        $page = $this->makePage(new ServerRequest(), ['dto' => $dto]);
+
+        $this->assertSame(['profile' => ['name' => 'Jonathan']], $page['props']['dto']);
+    }
+
+    public function test_json_serializable_props_include_deferred_metadata_and_resolve_on_partial_requests(): void
+    {
+        $dto = new class implements JsonSerializable {
+            public function jsonSerialize(): array
+            {
+                return [
+                    'name' => 'Jonathan',
+                    'stats' => new DeferProp(new CallableResolver(), static fn(): array => ['visits' => 10]),
+                    'filters' => new OptionalProp(new CallableResolver(), static fn(): array => ['active']),
+                ];
+            }
+        };
+
+        $page = $this->makePage(new ServerRequest(), ['dto' => $dto]);
+
+        $this->assertSame(['name' => 'Jonathan'], $page['props']['dto']);
+        $this->assertSame(['default' => ['dto.stats']], $page['deferredProps']);
+
+        $page = $this->makePage($this->makePartialRequest('dto.stats'), ['dto' => $dto]);
+
+        $this->assertSame(['visits' => 10], $page['props']['dto']['stats']);
+    }
+
+    public function test_json_serializable_object_returned_by_closure_is_resolved(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'dto' => static fn(): JsonSerializable => new class implements JsonSerializable {
+                public function jsonSerialize(): string
+                {
+                    return 'serialized-value';
+                }
+            },
+        ]);
+
+        $this->assertSame('serialized-value', $page['props']['dto']);
+    }
+
+    public function test_deferred_prop_can_rescue_json_serialization_failure(): void
+    {
+        $exception = new RuntimeException('Failed to serialize stats');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('stats'), [
+            'stats' => new DeferProp(
+                new CallableResolver(),
+                static fn(): JsonSerializable => new readonly class($exception) implements JsonSerializable {
+                    public function __construct(private RuntimeException $exception) {}
+
+                    public function jsonSerialize(): never
+                    {
+                        throw $this->exception;
+                    }
+                },
+                rescue: true,
+            ),
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertArrayNotHasKey('stats', $page['props']);
+        $this->assertSame(['stats'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
     }
 
     public function test_nested_provides_inertia_properties_is_resolved(): void
