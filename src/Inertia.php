@@ -249,6 +249,7 @@ class Inertia implements InertiaInterface
             version: $this->getVersion(),
             clearHistory: (bool) $this->session->pull(SessionKey::ClearHistory->value, false),
             encryptHistory: $this->encryptHistory,
+            preserveFragment: (bool) $this->session->pull(SessionKey::PreserveFragment->value, false),
         );
         return $this->responseFactory->createResponse(
             request: $this->request,

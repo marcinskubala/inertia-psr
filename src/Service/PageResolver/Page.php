@@ -14,6 +14,7 @@ final readonly class Page
         public string $version,
         public bool $clearHistory,
         public bool $encryptHistory,
+        public bool $preserveFragment = false,
     ) {}
 
     public function withProps(array $props): self
@@ -26,6 +27,7 @@ final readonly class Page
             $this->version,
             $this->clearHistory,
             $this->encryptHistory,
+            $this->preserveFragment,
         );
     }
 }

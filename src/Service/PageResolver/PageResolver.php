@@ -40,6 +40,9 @@ final readonly class PageResolver implements PageResolverInterface
         if ($page->encryptHistory) {
             $result['encryptHistory'] = true;
         }
+        if ($page->preserveFragment) {
+            $result['preserveFragment'] = true;
+        }
 
         return array_merge(
             $result,

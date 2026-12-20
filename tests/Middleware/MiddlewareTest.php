@@ -15,6 +15,7 @@ use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -337,14 +338,17 @@ final class MiddlewareTest extends TestCase
         $this->assertSame(200, $result->getStatusCode());
     }
 
-    public function test_process_returns_location_response_on_inertia_version_change(): void
+    #[DataProvider('versionChangeResponseCases')]
+    public function test_process_returns_location_response_on_inertia_version_change(bool $redirect): void
     {
         $request = new ServerRequest(method: 'GET', uri: '/users')
             ->withHeader(Header::Inertia->value, 'true')
             ->withHeader(Header::Version->value, 'old-version');
 
-        $handledResponse = new Response(statusCode: 200);
-        $locationResponse = new Response(statusCode: 409);
+        $handledResponse = $redirect
+            ? new Response(statusCode: 302)->withHeader('Location', '/users#row-1')
+            : new Response(statusCode: 200);
+        $locationResponse = new Response(statusCode: 409)->withHeader(Header::Location->value, '/users');
 
         $inertia = $this->createMock(InertiaInterface::class);
         $alwaysProp = $this->createMock(AlwaysProp::class);
@@ -395,6 +399,15 @@ final class MiddlewareTest extends TestCase
         $result = $middleware->process($request, $handler);
 
         $this->assertSame($locationResponse, $result);
+        $this->assertFalse($result->hasHeader(Header::Redirect->value));
+    }
+
+    public static function versionChangeResponseCases(): array
+    {
+        return [
+            'page response' => [false],
+            'redirect with fragment' => [true],
+        ];
     }
 
     public function test_process_returns_back_response_for_empty_inertia_response(): void
@@ -495,6 +508,74 @@ final class MiddlewareTest extends TestCase
         $result = $middleware->process($request, $handler);
 
         $this->assertSame(303, $result->getStatusCode());
+    }
+
+    #[DataProvider('fragmentRedirectCases')]
+    public function test_process_handles_fragment_redirects(
+        string $method,
+        int $status,
+        string $location,
+        bool $inertiaRequest,
+        ?string $prefetchHeader,
+        int $expectedStatus,
+    ): void {
+        $request = new ServerRequest(method: $method, uri: '/users');
+        if ($inertiaRequest) {
+            $request = $request->withHeader(Header::Inertia->value, 'true');
+        }
+        if ($prefetchHeader !== null) {
+            $request = $request->withHeader($prefetchHeader, 'prefetch');
+        }
+
+        $response = new Response(statusCode: $status)->withHeader('Location', $location);
+
+        $inertia = $this->createStub(InertiaInterface::class);
+        $inertia->method('getFlashed')->willReturn(['success' => 'Saved']);
+        $inertia->method('getVersion')->willReturn('');
+        $flash = $this->createMock(FlashInterface::class);
+        $flash->expects($this->once())
+            ->method('set')
+            ->with(SessionKey::FlashData->value, ['success' => 'Saved']);
+
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $middleware = new Middleware(
+            $inertia,
+            new ResponseFactory(),
+            $flash,
+            $this->createStub(SessionInterface::class),
+        );
+
+        $result = $middleware->process($request, $handler);
+
+        $this->assertSame($expectedStatus, $result->getStatusCode());
+
+        if ($expectedStatus === 409) {
+            $this->assertSame($location, $result->getHeaderLine(Header::Redirect->value));
+            $this->assertFalse($result->hasHeader('Location'));
+            $this->assertFalse($result->hasHeader(Header::Location->value));
+            $this->assertSame('', (string) $result->getBody());
+        } else {
+            $this->assertSame($location, $result->getHeaderLine('Location'));
+            $this->assertFalse($result->hasHeader(Header::Redirect->value));
+        }
+    }
+
+    public static function fragmentRedirectCases(): array
+    {
+        return [
+            'POST redirect with fragment' => ['POST', 302, '/users#row-1', true, null, 409],
+            'PUT redirect with fragment' => ['PUT', 302, '/users?sort=name#row-1', true, null, 409],
+            '303 redirect with fragment' => ['POST', 303, '/users#row-1', true, null, 409],
+            'GET redirect with fragment' => ['GET', 307, '/users#row-1', true, null, 409],
+            'redirect without fragment' => ['PUT', 302, '/users', true, null, 303],
+            'encoded hash in URL' => ['GET', 302, '/users?query=%23test', true, null, 302],
+            'non-Inertia redirect' => ['GET', 302, '/users#row-1', false, null, 302],
+            'Purpose prefetch' => ['GET', 302, '/users#row-1', true, 'Purpose', 302],
+            'Sec-Purpose prefetch' => ['GET', 302, '/users#row-1', true, 'Sec-Purpose', 302],
+            'X-Moz prefetch' => ['GET', 302, '/users#row-1', true, 'X-Moz', 302],
+        ];
     }
 
     public function test_on_version_change_reflashes_and_returns_location_response(): void

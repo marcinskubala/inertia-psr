@@ -24,6 +24,7 @@ use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ServerRequestInterface;
 use Yiisoft\Arrays\ArrayableInterface;
 use Yiisoft\Arrays\ArrayableTrait;
 
@@ -155,10 +156,12 @@ final class InertiaTest extends TestCase
 
         $session = $this->createMock(SessionInterface::class);
         $session
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('pull')
-            ->with(SessionKey::ClearHistory->value, false)
-            ->willReturn(true);
+            ->willReturnMap([
+                [SessionKey::ClearHistory->value, false, true],
+                [SessionKey::PreserveFragment->value, false, false],
+            ]);
 
         $responseFactory = $this->createMock(ResponseFactoryInterface::class);
         $responseFactory
@@ -186,6 +189,7 @@ final class InertiaTest extends TestCase
                     $this->assertSame('v1', $page->version);
                     $this->assertTrue($page->clearHistory);
                     $this->assertFalse($page->encryptHistory);
+                    $this->assertFalse($page->preserveFragment);
 
                     return true;
                 }),
@@ -206,6 +210,49 @@ final class InertiaTest extends TestCase
         $this->assertSame($response, $inertia->render('Dashboard', ['name' => 'Jonathan']));
     }
 
+    public function test_render_consumes_preserve_fragment_flag_once(): void
+    {
+        $session = new class implements SessionInterface {
+            private array $data = [];
+
+            public function set(string $key, mixed $value): void
+            {
+                $this->data[$key] = $value;
+            }
+
+            public function pull(string $key, mixed $default = null): mixed
+            {
+                $value = $this->data[$key] ?? $default;
+                unset($this->data[$key]);
+                return $value;
+            }
+        };
+
+        $pages = [];
+        $response = $this->createStub(ResponseInterface::class);
+        $responseFactory = $this->createMock(ResponseFactoryInterface::class);
+        $responseFactory
+            ->expects($this->exactly(2))
+            ->method('createResponse')
+            ->willReturnCallback(static function (
+                ServerRequestInterface $request,
+                Page $page,
+                string $rootView,
+            ) use (&$pages, $response): ResponseInterface {
+                $pages[] = $page;
+                return $response;
+            });
+
+        $inertia = $this->createInertia(responseFactory: $responseFactory, session: $session);
+        $inertia->preserveFragment();
+        $inertia->render('Dashboard');
+        $inertia->render('Dashboard');
+
+        $this->assertTrue($pages[0]->preserveFragment);
+        $this->assertTrue($pages[0]->withProps(['name' => 'Jonathan'])->preserveFragment);
+        $this->assertFalse($pages[1]->preserveFragment);
+    }
+
     public function test_render_uses_custom_url_resolver(): void
     {
         $request = new ServerRequest(method: 'GET', uri: '/ignored');
@@ -213,10 +260,12 @@ final class InertiaTest extends TestCase
 
         $session = $this->createMock(SessionInterface::class);
         $session
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('pull')
-            ->with(SessionKey::ClearHistory->value, false)
-            ->willReturn(false);
+            ->willReturnMap([
+                [SessionKey::ClearHistory->value, false, false],
+                [SessionKey::PreserveFragment->value, false, false],
+            ]);
 
         $responseFactory = $this->createMock(ResponseFactoryInterface::class);
         $responseFactory
@@ -249,7 +298,7 @@ final class InertiaTest extends TestCase
 
         $session = $this->createMock(SessionInterface::class);
         $session
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('pull')
             ->willReturn(false);
 
@@ -281,7 +330,7 @@ final class InertiaTest extends TestCase
 
         $session = $this->createMock(SessionInterface::class);
         $session
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('pull')
             ->willReturn(false);
 

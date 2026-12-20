@@ -74,7 +74,7 @@ class Middleware implements MiddlewareInterface
             ->handle($request)
             ->withHeader('Vary', Header::Inertia->value);
 
-        if ($this->isRedirect($response)) {
+        if ($isRedirect = $this->isRedirect($response)) {
             $this->reflash($request);
         }
 
@@ -95,7 +95,21 @@ class Middleware implements MiddlewareInterface
             $response = $response->withStatus(303);
         }
 
+        if ($isRedirect && $this->redirectHasFragment($response) && !RequestHelper::isPrefetch($request)) {
+            $response = $this->onRedirectWithFragment($request, $response);
+        }
+
         return $response;
+    }
+
+    /**
+     * Handle redirects with URL fragments.
+     */
+    public function onRedirectWithFragment(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        return $this->psrResponseFactory
+            ->createResponse(409)
+            ->withHeader(Header::Redirect->value, $response->getHeaderLine('Location'));
     }
 
     /**
@@ -138,5 +152,13 @@ class Middleware implements MiddlewareInterface
     protected function isRedirect(ResponseInterface $response): bool
     {
         return in_array($response->getStatusCode(), [201, 301, 302, 303, 307, 308], true);
+    }
+
+    /**
+     * Determine if the redirect response contains a URL fragment.
+     */
+    protected function redirectHasFragment(ResponseInterface $response): bool
+    {
+        return str_contains($response->getHeaderLine('Location'), '#');
     }
 }

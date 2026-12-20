@@ -224,6 +224,37 @@ final class PageResolverTest extends TestCase
         );
     }
 
+    public function test_resolve_includes_preserve_fragment_when_enabled(): void
+    {
+        $request = new ServerRequest();
+        $resolver = new PageResolver(
+            $this->createPropsResolverStub($request, 'Profile', [], [], []),
+            $this->createFlashResolverStub(),
+        );
+
+        $page = new Page(
+            component: 'Profile',
+            shared: [],
+            props: [],
+            url: '/profile',
+            version: 'v1',
+            clearHistory: false,
+            encryptHistory: false,
+            preserveFragment: true,
+        );
+
+        $this->assertSame(
+            [
+                'component' => 'Profile',
+                'props' => [],
+                'url' => '/profile',
+                'version' => 'v1',
+                'preserveFragment' => true,
+            ],
+            $resolver->resolve($request, $page),
+        );
+    }
+
     private function createPropsResolverStub(
         ServerRequestInterface $request,
         string $component,

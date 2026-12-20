@@ -26,6 +26,20 @@ final class RequestHelperTest extends TestCase
         $this->assertFalse(RequestHelper::isInertia($request));
     }
 
+    public function test_is_prefetch_recognizes_prefetch_headers(): void
+    {
+        foreach (['X-Moz', 'Purpose', 'Sec-Purpose'] as $header) {
+            $request = new ServerRequest()->withHeader($header, 'Prefetch');
+            $this->assertTrue(RequestHelper::isPrefetch($request));
+        }
+    }
+
+    public function test_is_prefetch_returns_false_for_regular_requests(): void
+    {
+        $this->assertFalse(RequestHelper::isPrefetch(new ServerRequest()));
+        $this->assertFalse(RequestHelper::isPrefetch(new ServerRequest()->withHeader('Purpose', 'other')));
+    }
+
     public function test_is_partial_returns_true_when_partial_component_matches(): void
     {
         $request = new ServerRequest()
