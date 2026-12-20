@@ -633,12 +633,18 @@ final class MiddlewareTest extends TestCase
         $this->assertSame('0', (string) $result->getBody());
     }
 
-    public function test_process_changes_302_to_303_for_put_requests(): void
-    {
-        $request = new ServerRequest(method: 'PUT', uri: '/users/1')
-            ->withHeader(Header::Inertia->value, 'true');
+    #[DataProvider('redirectMethodCases')]
+    public function test_process_adjusts_redirect_status_based_on_request_method(
+        string $method,
+        int $expectedStatus,
+        bool $inertiaRequest = true,
+    ): void {
+        $request = new ServerRequest(method: $method, uri: '/users/1');
+        if ($inertiaRequest) {
+            $request = $request->withHeader(Header::Inertia->value, 'true');
+        }
 
-        $response = new Response(statusCode: 302);
+        $response = new Response(statusCode: 302)->withHeader('Location', '/users');
 
         $inertia = $this->createMock(InertiaInterface::class);
         $alwaysProp = $this->createMock(AlwaysProp::class);
@@ -674,7 +680,20 @@ final class MiddlewareTest extends TestCase
 
         $result = $middleware->process($request, $handler);
 
-        $this->assertSame(303, $result->getStatusCode());
+        $this->assertSame($expectedStatus, $result->getStatusCode());
+        $this->assertSame('/users', $result->getHeaderLine('Location'));
+    }
+
+    public static function redirectMethodCases(): iterable
+    {
+        yield 'PUT' => ['PUT', 303];
+        yield 'PATCH' => ['PATCH', 303];
+        yield 'DELETE' => ['DELETE', 303];
+        yield 'QUERY' => ['QUERY', 303];
+        yield 'GET' => ['GET', 302];
+        yield 'HEAD' => ['HEAD', 302];
+        yield 'POST' => ['POST', 302];
+        yield 'non-Inertia QUERY' => ['QUERY', 302, false];
     }
 
     #[DataProvider('fragmentRedirectCases')]

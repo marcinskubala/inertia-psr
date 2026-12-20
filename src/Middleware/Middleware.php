@@ -108,7 +108,7 @@ class Middleware implements MiddlewareInterface
             $response = $this->onEmptyResponse($request, $response);
         }
 
-        if ($response->getStatusCode() === 302 && in_array($request->getMethod(), ['PUT', 'PATCH', 'DELETE'])) {
+        if ($response->getStatusCode() === 302 && in_array($request->getMethod(), ['PUT', 'PATCH', 'DELETE', 'QUERY'])) {
             $response = $response->withStatus(303);
         }
 
