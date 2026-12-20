@@ -274,7 +274,7 @@ declare(strict_types=1);
 </head>
 <body>
     <script type="application/json" data-page="app">
-        <?php echo json_encode($page, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>
+        <?php echo json_encode($page, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG); ?>
     </script>
 
     <div id="app"></div>
@@ -282,6 +282,8 @@ declare(strict_types=1);
 </html>
 ```
 This is the HTML shell returned for the initial browser visit. Your frontend app then boots from the embedded page payload and the mounted app element.
+
+Keep `JSON_HEX_TAG` when embedding the page JSON in a custom HTML template so that prop values containing HTML markup cannot interfere with the script element.
 
 ## 7. Return an Inertia response from a controller
 

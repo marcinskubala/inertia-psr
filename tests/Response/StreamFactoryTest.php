@@ -79,6 +79,41 @@ PHP,
         }
     }
 
+    public function test_default_html_template_escapes_html_tags_in_page_json(): void
+    {
+        $pageData = [
+            'component' => 'Dashboard',
+            'props' => ['message' => '</script><!--<script>', 'label' => 'Zażółć'],
+        ];
+
+        $stream = $this->createMock(StreamInterface::class);
+        $psrStreamFactory = $this->createMock(PsrStreamFactoryInterface::class);
+        $psrStreamFactory
+            ->expects($this->once())
+            ->method('createStream')
+            ->with($this->callback(function (string $html) use ($pageData): bool {
+                $this->assertSame(1, substr_count($html, '</script>'));
+                $this->assertSame(
+                    1,
+                    preg_match('~<script type="application/json" data-page="app">(.*?)</script>~s', $html, $matches),
+                );
+                $this->assertStringNotContainsString('<', $matches[1]);
+                $this->assertStringNotContainsString('>', $matches[1]);
+                $this->assertStringContainsString('\u003C', $matches[1]);
+                $this->assertSame($pageData, json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR));
+
+                return true;
+            }))
+            ->willReturn($stream);
+
+        $factory = new StreamFactory($psrStreamFactory);
+
+        $this->assertSame(
+            $stream,
+            $factory->createStream(new ServerRequest(), $pageData, __DIR__ . '/../../src/resources/app.php', []),
+        );
+    }
+
     public function test_json_stream_encodes_unicode_and_slashes_without_escaping(): void
     {
         $stream = $this->createMock(StreamInterface::class);

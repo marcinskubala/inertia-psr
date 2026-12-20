@@ -43,6 +43,8 @@ Use `maskulabs/inertia-psr` directly only if you have a specific low-level integ
 
 When wiring `inertia-psr` directly, register `MaskuLabs\InertiaPsr\Middleware\EnsureGetOnRedirect` globally, before middleware that may return an early redirect. Your flash adapter must also implement `FlashInterface::pull()` to retrieve and immediately remove a message.
 
+When using a custom root view, encode the page JSON with `JSON_HEX_TAG` before embedding it in the HTML script element.
+
 ## Next step
 
 Please refer to the adapter repository for installation instructions, configuration details, and framework-specific usage examples:
