@@ -203,6 +203,7 @@ final class InertiaTest extends TestCase
                     $this->assertTrue($page->clearHistory);
                     $this->assertFalse($page->encryptHistory);
                     $this->assertFalse($page->preserveFragment);
+                    $this->assertFalse($page->preserveBigIntegers);
 
                     return true;
                 }),
@@ -221,6 +222,27 @@ final class InertiaTest extends TestCase
             ->version('v1');
 
         $this->assertSame($response, $inertia->render('Dashboard', ['name' => 'Jonathan']));
+    }
+
+    public function test_render_passes_global_big_integer_setting_to_page(): void
+    {
+        $responseFactory = $this->createMock(ResponseFactoryInterface::class);
+        $responseFactory
+            ->expects($this->once())
+            ->method('createResponse')
+            ->with(
+                $this->anything(),
+                $this->callback(static fn(Page $page): bool => $page->preserveBigIntegers),
+                $this->anything(),
+            )
+            ->willReturn($this->createStub(ResponseInterface::class));
+
+        $inertia = $this->createInertia(
+            responseFactory: $responseFactory,
+            preserveBigIntegers: true,
+        );
+
+        $inertia->render('Dashboard');
     }
 
     public function test_render_consumes_preserve_fragment_flag_once(): void
@@ -825,6 +847,7 @@ final class InertiaTest extends TestCase
         ?Flash $flash = null,
         ?CallableResolverInterface $callableResolver = null,
         ?GatewayInterface $gateway = null,
+        bool $preserveBigIntegers = false,
     ): Inertia {
         return new Inertia(
             request: $request ?? new ServerRequest(method: 'GET', uri: '/dashboard'),
@@ -834,6 +857,7 @@ final class InertiaTest extends TestCase
             callableResolver: $callableResolver ?? $this->createMock(CallableResolverInterface::class),
             flash: $flash ?? new Flash($this->createMock(FlashInterface::class)),
             gateway: $gateway,
+            preserveBigIntegers: $preserveBigIntegers,
         );
     }
 }

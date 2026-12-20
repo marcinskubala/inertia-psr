@@ -58,6 +58,7 @@ class Inertia implements InertiaInterface
         protected Flash $flash,
         protected ?GatewayInterface $gateway = null,
         protected ?RequestRecorderInterface $recorder = null,
+        protected bool $preserveBigIntegers = false,
     ) {}
 
     /**
@@ -301,6 +302,7 @@ class Inertia implements InertiaInterface
             clearHistory: (bool) $this->session->pull(SessionKey::ClearHistory->value, false),
             encryptHistory: $this->encryptHistory,
             preserveFragment: (bool) $this->session->pull(SessionKey::PreserveFragment->value, false),
+            preserveBigIntegers: $this->preserveBigIntegers,
         );
         $this->recorder?->pageRendering($page);
 

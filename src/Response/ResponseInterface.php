@@ -27,6 +27,11 @@ interface ResponseInterface extends \Psr\Http\Message\ResponseInterface
     public function with(string|array|ProvidesInertiaPropertiesInterface|ArrayableInterface $key, mixed $value = null): ResponseInterface;
 
     /**
+     * Preserve integers outside JavaScript's safe integer range as BigInt values.
+     */
+    public function preserveBigIntegers(bool $preserve = true): ResponseInterface;
+
+    /**
      * Add additional data to the view.
      *
      * @param ArrayableInterface|string|array<string, mixed> $key

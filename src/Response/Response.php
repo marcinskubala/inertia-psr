@@ -212,6 +212,19 @@ class Response implements ResponseInterface
     /**
      * @inheritDoc
      */
+    public function preserveBigIntegers(bool $preserve = true): ResponseInterface
+    {
+        /** @var static */
+        return clone($this, [
+            'page' => $this->page->withPreserveBigIntegers($preserve),
+            'pageData' => null,
+            'stream' => null,
+        ]);
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function withViewData(ArrayableInterface|array|string $key, mixed $value = null): ResponseInterface
     {
         if ($key instanceof ArrayableInterface) {
