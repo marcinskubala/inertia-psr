@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaskuLabs\InertiaPsr\Service\PropsResolver;
 
 use Closure;
+use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Helper\RequestHelper;
 use MaskuLabs\InertiaPsr\Property\PropertyContext;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
@@ -151,6 +152,7 @@ class PropsResolver implements PropsResolverInterface
         protected CustomPropResolverInterface $valueResolver,
         protected bool $exposeSharedPropKeys = true,
         protected ?Closure $exceptionReporter = null,
+        protected ?RequestRecorderInterface $recorder = null,
     ) {}
 
     /**
@@ -298,10 +300,12 @@ class PropsResolver implements PropsResolverInterface
             }
 
             if (in_array($path, $this->rescuedProps, true)) {
+                $this->recorder?->propRescued((string) $path, $prop);
                 continue;
             }
 
             $this->collectMetadata($prop, $path);
+            $this->recorder?->propResolved((string) $path, $prop);
 
             // When the resolved value is an array, we recurse into it. If the
             // original prop was not already an array (e.g. a closure that

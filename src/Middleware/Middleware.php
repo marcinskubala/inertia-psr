@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaskuLabs\InertiaPsr\Middleware;
 
 use Closure;
+use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 use MaskuLabs\InertiaPsr\Helper\RequestHelper;
 use MaskuLabs\InertiaPsr\InertiaInterface;
@@ -28,6 +29,7 @@ class Middleware implements MiddlewareInterface
         protected PsrResponseFactoryInterface $psrResponseFactory,
         protected FlashInterface $flash,
         protected SessionInterface $session,
+        protected ?RequestRecorderInterface $recorder = null,
     ) {}
 
     /**
@@ -59,9 +61,9 @@ class Middleware implements MiddlewareInterface
      */
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $this->inertia->share(
-            $this->share($request),
-        );
+        $shared = $this->share($request);
+        $this->inertia->share($shared);
+        $this->recorder?->sharedPropsResolved($this, $shared);
 
         foreach ($this->shareOnce($request) as $key => $value) {
             match (true) {

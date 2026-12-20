@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Service\PageResolver;
 
+use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Service\FlashResolver\FlashResolverInterface;
 use MaskuLabs\InertiaPsr\Service\PropsResolver\PropsResolverInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -13,6 +14,7 @@ final readonly class PageResolver implements PageResolverInterface
     public function __construct(
         protected PropsResolverInterface $propsResolver,
         protected FlashResolverInterface $flashResolver,
+        protected ?RequestRecorderInterface $recorder = null,
     ) {}
 
     /**
@@ -44,10 +46,14 @@ final readonly class PageResolver implements PageResolverInterface
             $result['preserveFragment'] = true;
         }
 
-        return array_merge(
+        $result = array_merge(
             $result,
             $resolvedMetadata,
             $this->flashResolver->resolveFlashData(),
         );
+
+        $this->recorder?->pageRendered($request, $result);
+
+        return $result;
     }
 }

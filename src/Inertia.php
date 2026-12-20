@@ -8,6 +8,7 @@ use BackedEnum;
 use Closure;
 use InvalidArgumentException;
 use LogicException;
+use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Flash\Flash;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
@@ -54,6 +55,7 @@ class Inertia implements InertiaInterface
         protected CallableResolverInterface $callableResolver,
         protected Flash $flash,
         protected ?GatewayInterface $gateway = null,
+        protected ?RequestRecorderInterface $recorder = null,
     ) {}
 
     /**
@@ -72,12 +74,16 @@ class Inertia implements InertiaInterface
     {
         if (is_array($key)) {
             $this->sharedProps = array_merge($this->sharedProps, $key);
+            $this->recorder?->propsShared(array_keys($key));
         } elseif ($key instanceof ArrayableInterface) {
-            $this->sharedProps = array_merge($this->sharedProps, $key->toArray());
+            $resolved = $key->toArray();
+            $this->sharedProps = array_merge($this->sharedProps, $resolved);
+            $this->recorder?->propsShared(array_keys($resolved));
         } elseif ($key instanceof ProvidesInertiaPropertiesInterface) {
             $this->sharedProps = array_merge($this->sharedProps, [$key]);
         } else {
             ArrayHelper::setValueByPath($this->sharedProps, $key, $value);
+            $this->recorder?->propsShared([$key]);
         }
         return $this;
     }
@@ -281,6 +287,8 @@ class Inertia implements InertiaInterface
             encryptHistory: $this->encryptHistory,
             preserveFragment: (bool) $this->session->pull(SessionKey::PreserveFragment->value, false),
         );
+        $this->recorder?->pageRendering($page);
+
         return $this->responseFactory->createResponse(
             request: $this->request,
             page: $page,
