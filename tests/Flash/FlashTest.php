@@ -48,6 +48,34 @@ final class FlashTest extends TestCase
         );
     }
 
+    public function test_pull_flashed_retrieves_and_removes_existing_flash_data(): void
+    {
+        $flashStorage = $this->createMock(FlashInterface::class);
+        $flashStorage
+            ->expects($this->once())
+            ->method('pull')
+            ->with(SessionKey::FlashData->value)
+            ->willReturn(['success' => 'Saved successfully']);
+
+        $flash = new Flash($flashStorage);
+
+        $this->assertSame(['success' => 'Saved successfully'], $flash->pullFlashed());
+    }
+
+    public function test_pull_flashed_returns_empty_array_when_storage_returns_null(): void
+    {
+        $flashStorage = $this->createMock(FlashInterface::class);
+        $flashStorage
+            ->expects($this->once())
+            ->method('pull')
+            ->with(SessionKey::FlashData->value)
+            ->willReturn(null);
+
+        $flash = new Flash($flashStorage);
+
+        $this->assertSame([], $flash->pullFlashed());
+    }
+
     public function test_flash_sets_data_for_string_key(): void
     {
         $flashStorage = $this->createMock(FlashInterface::class);

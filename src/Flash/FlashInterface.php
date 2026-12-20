@@ -16,6 +16,12 @@ interface FlashInterface
     public function get(string $key): mixed;
 
     /**
+     * Retrieves a flash message and immediately removes it from storage.
+     * Returns null if the key does not exist.
+     */
+    public function pull(string $key): mixed;
+
+    /**
      * Sets a flash message.
      * A flash message will be automatically deleted after it is accessed in a request and the deletion will happen
      * in the next request.

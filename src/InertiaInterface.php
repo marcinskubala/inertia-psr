@@ -175,6 +175,12 @@ interface InertiaInterface
     public function getFlashed(): array;
 
     /**
+     * Retrieve and remove the flashed data from the session.
+     * @return array<string, mixed>
+     */
+    public function pullFlashed(): array;
+
+    /**
      * Redirect request inside inertia scope (internal 303 response for inertia)
      */
     public function redirect(string $url): PsrResponseInterface;

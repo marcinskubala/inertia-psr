@@ -104,18 +104,19 @@ final readonly class SymfonyFlashAdapter implements FlashInterface
     {
         $flashBag = $this->requestStack->getSession()->getFlashBag();
 
-        $messages = $flashBag->peek($key);
+        return $flashBag->peek($key)[0] ?? null;
+    }
 
-        return match (count($messages)) {
-            0 => null,
-            1 => $messages[0],
-            default => $messages,
-        };
+    public function pull(string $key): mixed
+    {
+        $flashBag = $this->requestStack->getSession()->getFlashBag();
+
+        return $flashBag->get($key)[0] ?? null;
     }
 
     public function set(string $key, mixed $value = true): void
     {
-        $this->requestStack->getSession()->getFlashBag()->set($key, (array) $value);
+        $this->requestStack->getSession()->getFlashBag()->set($key, [$value]);
     }
 
     public function reflash(): void
@@ -128,7 +129,7 @@ final readonly class SymfonyFlashAdapter implements FlashInterface
     }
 }
 ```
-> This adapter intentionally keeps the example simple. Depending on how you model flash messages in Symfony, you may want a more explicit mapping strategy.
+> This adapter stores each value as a single flash-bag entry, preserving associative arrays and other payload types. Implement `pull()` using a consuming read, unlike `get()` which uses `peek()`.
 
 ## 4. Expose the current PSR-7 request
 
@@ -387,6 +388,8 @@ In practice, this is usually implemented with one of these approaches:
 - a kernel event subscriber
 - a custom kernel decorator
 - a dedicated integration layer for your application
+
+Run `MaskuLabs\InertiaPsr\Middleware\EnsureGetOnRedirect` globally in your PSR-15 bridge, outside authentication, rate limiting, and other middleware that can return a redirect without invoking the main Inertia middleware. It has no session dependency.
 
 For simpler projects, you can also use `InertiaInterface` directly in controllers and keep shared props or request-specific logic there.
 

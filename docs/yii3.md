@@ -41,6 +41,8 @@ For **Yii 3**, prefer `maskulabs/inertia-yii` as the primary package.
 
 Use `maskulabs/inertia-psr` directly only if you have a specific low-level integration need and intentionally want to build the Yii wiring yourself.
 
+When wiring `inertia-psr` directly, register `MaskuLabs\InertiaPsr\Middleware\EnsureGetOnRedirect` globally, before middleware that may return an early redirect. Your flash adapter must also implement `FlashInterface::pull()` to retrieve and immediately remove a message.
+
 ## Next step
 
 Please refer to the adapter repository for installation instructions, configuration details, and framework-specific usage examples:

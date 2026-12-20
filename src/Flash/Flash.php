@@ -35,6 +35,22 @@ final readonly class Flash
     }
 
     /**
+     * Retrieve and remove the flashed data from the session.
+     * @return array<string, mixed>
+     */
+    public function pullFlashed(): array
+    {
+        $flashed = $this->flash->pull(SessionKey::FlashData->value);
+
+        if (! is_array($flashed)) {
+            return [];
+        }
+
+        /** @var array<string, mixed> $flashed */
+        return $flashed;
+    }
+
+    /**
      * Flash data to be included with the next response. Unlike regular props,
      * flash data is not persisted in the browser's history state, making it
      * ideal for one-time notifications like toasts or highlights.

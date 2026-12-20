@@ -343,6 +343,14 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
+    public function pullFlashed(): array
+    {
+        return $this->flash->pullFlashed();
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function redirect(string $url): PsrResponseInterface
     {
         return $this->psrResponseFactory

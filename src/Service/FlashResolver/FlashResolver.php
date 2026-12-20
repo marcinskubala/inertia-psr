@@ -17,7 +17,7 @@ final readonly class FlashResolver implements FlashResolverInterface
      */
     public function resolveFlashData(): array
     {
-        $flashed = $this->flash->getFlashed();
+        $flashed = $this->flash->pullFlashed();
         return $flashed !== [] ? ['flash' => $flashed] : [];
     }
 }

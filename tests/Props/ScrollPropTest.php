@@ -28,6 +28,11 @@ final class ScrollPropTest extends TestCase
                 return null;
             }
 
+            public function pull(string $key): mixed
+            {
+                return null;
+            }
+
             public function set(string $key, mixed $value = true): void {}
 
             public function reflash(): void {}

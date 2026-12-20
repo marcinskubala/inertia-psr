@@ -88,6 +88,14 @@ final class NativeFlash implements FlashInterface
         return $_SESSION['_flash'][$key] ?? null;
     }
 
+    public function pull(string $key): mixed
+    {
+        $value = $this->get($key);
+        unset($_SESSION['_flash'][$key]);
+
+        return $value;
+    }
+
     public function set(string $key, mixed $value = true): void
     {
         $_SESSION['_flash'][$key] = $value;
@@ -228,6 +236,7 @@ declare(strict_types=1);
 
 use DI\Bridge\Slim\Bridge;
 use DI\ContainerBuilder;
+use MaskuLabs\InertiaPsr\Middleware\EnsureGetOnRedirect;
 use MaskuLabs\InertiaPsr\Middleware\Middleware as InertiaMiddleware;
 use Slim\Factory\AppFactory;
 
@@ -245,11 +254,16 @@ $app = Bridge::create($container);
 
 $app->addBodyParsingMiddleware();
 $app->add(InertiaMiddleware::class);
+$app->add(EnsureGetOnRedirect::class);
 
 (require __DIR__ . '/../routes/web.php')($app);
 
 $app->run();
 ```
+Register `EnsureGetOnRedirect` globally, outside middleware that may short-circuit the request with a redirect (such as authentication or rate limiting). Slim executes middleware in reverse registration order. This middleware does not require session access.
+
+Custom flash adapters must implement `FlashInterface::pull()` to retrieve and immediately remove a message, so flash data is consumed when an Inertia page is resolved.
+
 ## 6. Create the root Inertia template
 
 Create `templates/app.php`:

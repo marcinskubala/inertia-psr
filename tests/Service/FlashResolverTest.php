@@ -17,7 +17,7 @@ final class FlashResolverTest extends TestCase
         $flashStorage = $this->createMock(FlashInterface::class);
         $flashStorage
             ->expects($this->once())
-            ->method('get')
+            ->method('pull')
             ->with(SessionKey::FlashData->value)
             ->willReturn(null);
 
@@ -31,7 +31,7 @@ final class FlashResolverTest extends TestCase
         $flashStorage = $this->createMock(FlashInterface::class);
         $flashStorage
             ->expects($this->once())
-            ->method('get')
+            ->method('pull')
             ->with(SessionKey::FlashData->value)
             ->willReturn('invalid');
 
@@ -45,7 +45,7 @@ final class FlashResolverTest extends TestCase
         $flashStorage = $this->createMock(FlashInterface::class);
         $flashStorage
             ->expects($this->once())
-            ->method('get')
+            ->method('pull')
             ->with(SessionKey::FlashData->value)
             ->willReturn([
                 'success' => 'Saved successfully',

@@ -11,6 +11,7 @@ use LogicException;
 use MaskuLabs\InertiaPsr\Flash\Flash;
 use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 use MaskuLabs\InertiaPsr\Inertia;
+use MaskuLabs\InertiaPsr\Middleware\Middleware;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
@@ -21,6 +22,7 @@ use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
 use MaskuLabs\InertiaPsr\Response\ResponseFactoryInterface;
 use MaskuLabs\InertiaPsr\Response\ResponseInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
+use MaskuLabs\InertiaPsr\Service\FlashResolver\FlashResolver;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
@@ -593,6 +595,74 @@ final class InertiaTest extends TestCase
         );
 
         $this->assertSame(['success' => 'Saved successfully'], $inertia->getFlashed());
+    }
+
+    public function test_pull_flashed_delegates_to_flash_service(): void
+    {
+        $flashStorage = $this->createMock(FlashInterface::class);
+        $flashStorage
+            ->expects($this->once())
+            ->method('pull')
+            ->with(SessionKey::FlashData->value)
+            ->willReturn(['success' => 'Saved successfully']);
+
+        $inertia = $this->createInertia(flash: new Flash($flashStorage));
+
+        $this->assertSame(['success' => 'Saved successfully'], $inertia->pullFlashed());
+    }
+
+    public function test_flash_data_survives_two_redirects_and_is_consumed_once(): void
+    {
+        $messages = [];
+        $flashStorage = $this->createMock(FlashInterface::class);
+        $flashStorage
+            ->method('get')
+            ->willReturnCallback(static function (string $key) use (&$messages): mixed {
+                return $messages[$key] ?? null;
+            });
+        $flashStorage
+            ->expects($this->exactly(3))
+            ->method('set')
+            ->willReturnCallback(static function (string $key, mixed $value) use (&$messages): void {
+                $messages[$key] = $value;
+            });
+        $flashStorage
+            ->expects($this->exactly(2))
+            ->method('pull')
+            ->with(SessionKey::FlashData->value)
+            ->willReturnCallback(static function (string $key) use (&$messages): mixed {
+                $value = $messages[$key] ?? null;
+                unset($messages[$key]);
+
+                return $value;
+            });
+
+        $flash = new Flash($flashStorage);
+        $session = $this->createStub(SessionInterface::class);
+
+        foreach (['/action' => '/intermediate', '/intermediate' => '/dashboard'] as $uri => $target) {
+            $request = new ServerRequest(method: 'GET', uri: $uri);
+            $inertia = $this->createInertia(request: $request, session: $session, flash: $flash);
+
+            if ($uri === '/action') {
+                $inertia->flash('success', 'Saved successfully');
+            }
+
+            $middleware = new Middleware($inertia, new PsrResponseFactory(), $flashStorage, $session);
+            $handler = $this->createStub(RequestHandlerInterface::class);
+            $handler->method('handle')->willReturn($inertia->back(fallback: $target));
+
+            $response = $middleware->process($request, $handler);
+
+            $this->assertSame(302, $response->getStatusCode());
+            $this->assertSame($target, $response->getHeaderLine('Location'));
+        }
+
+        $resolver = new FlashResolver($flash);
+
+        $this->assertSame(['flash' => ['success' => 'Saved successfully']], $resolver->resolveFlashData());
+        $this->assertSame([], $resolver->resolveFlashData());
+        $this->assertSame([], $flash->getFlashed());
     }
 
     public function test_optional_returns_optional_prop(): void
