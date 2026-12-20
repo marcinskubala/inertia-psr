@@ -131,9 +131,7 @@ class Response implements ResponseInterface
      */
     public function getBody(): PsrStreamInterface
     {
-        if ($this->stream === null) {
-            $this->stream = $this->streamFactory->createStream($this->request, $this->getPageData(), $this->rootView, $this->viewData);
-        }
+        $this->stream ??= $this->streamFactory->createStream($this->request, $this->getPageData(), $this->rootView, $this->viewData);
         return $this->stream;
     }
 
@@ -254,9 +252,7 @@ class Response implements ResponseInterface
      */
     public function getPageData(): array
     {
-        if ($this->pageData === null) {
-            $this->pageData = $this->pageResolver->resolve($this->request, $this->page);
-        }
+        $this->pageData ??= $this->pageResolver->resolve($this->request, $this->page);
 
         return $this->pageData;
     }
