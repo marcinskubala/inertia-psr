@@ -226,6 +226,19 @@ return [
 ```
 > `version('dev')` is fine for local setup examples. In production, replace it with a real asset version or build hash.
 
+To report exceptions rescued by deferred props through your application's error reporting, configure the optional `exceptionReporter` argument of `PropsResolver` (a `Closure(Throwable): void`). By default, rescued exceptions are written to the PHP error log. For example, if you have a PSR-3 logger registered in your container, pass:
+
+```php
+exceptionReporter: static function (\Throwable $exception) use ($container): void {
+    $container->get(\Psr\Log\LoggerInterface::class)->error(
+        $exception->getMessage(),
+        ['exception' => $exception],
+    );
+},
+```
+
+This is only needed to customize exception reporting; `defer(..., rescue: true)` works without additional configuration.
+
 ## 5. Bootstrap Slim with PHP-DI
 
 Create `public/index.php`:

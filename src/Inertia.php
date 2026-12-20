@@ -207,9 +207,9 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
-    public function defer(Closure $callback, string $group = 'default'): DeferProp
+    public function defer(Closure $callback, string $group = 'default', bool $rescue = false): DeferProp
     {
-        return new DeferProp($this->callableResolver, $callback, $group);
+        return new DeferProp($this->callableResolver, $callback, $group, $rescue);
     }
 
     /**

@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Tests\Service;
 
+use Closure;
 use DateTimeImmutable;
 use HttpSoft\Message\ServerRequest;
+use MaskuLabs\InertiaPsr\Property\PropertyContext;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
+use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertyInterface;
 use MaskuLabs\InertiaPsr\Property\RenderContext;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
@@ -20,6 +23,8 @@ use MaskuLabs\InertiaPsr\Service\CustomPropResolver\CustomPropResolver;
 use MaskuLabs\InertiaPsr\Service\PropsResolver\PropsResolver;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
+use Throwable;
 
 final class PropsResolverTest extends TestCase
 {
@@ -176,6 +181,143 @@ final class PropsResolverTest extends TestCase
         $this->assertSame('Jonathan', $page['props']['auth']['user']);
         $this->assertArrayNotHasKey('notifications', $page['props']['auth']);
         $this->assertFalse($resolved, 'DeferProp closure should not be resolved on initial load');
+    }
+
+    public function test_rescuable_defer_prop_is_not_resolved_on_initial_load(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'notifications' => new DeferProp(
+                new CallableResolver(),
+                static fn(): never => throw new RuntimeException('Unexpected resolution'),
+                rescue: true,
+            ),
+        ], exceptionReporter: fn(Throwable $exception) => $this->fail($exception->getMessage()));
+
+        $this->assertArrayNotHasKey('notifications', $page['props']);
+        $this->assertArrayNotHasKey('rescuedProps', $page);
+        $this->assertSame(['default' => ['notifications']], $page['deferredProps']);
+    }
+
+    public function test_rescued_defer_prop_is_omitted_and_reported_on_partial_request(): void
+    {
+        $exception = new RuntimeException('Failed to load notifications');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('auth.notifications,auth.permissions,auth.message'), [
+            'auth' => [
+                'notifications' => new DeferProp(
+                    new CallableResolver(),
+                    static fn(): never => throw $exception,
+                    rescue: true,
+                )->merge()->once(),
+                'permissions' => new DeferProp(new CallableResolver(), static fn(): array => ['admin'], rescue: true),
+                'message' => new DeferProp(new CallableResolver(), static fn(): null => null, rescue: true),
+            ],
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertSame(['permissions' => ['admin'], 'message' => null], $page['props']['auth']);
+        $this->assertSame(['auth.notifications'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
+        $this->assertArrayNotHasKey('mergeProps', $page);
+        $this->assertArrayNotHasKey('onceProps', $page);
+    }
+
+    public function test_rescued_defer_prop_is_omitted_when_property_provider_throws(): void
+    {
+        $exception = new RuntimeException('Failed to resolve stats');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('stats'), [
+            'stats' => new DeferProp(
+                new CallableResolver(),
+                static fn(): ProvidesInertiaPropertyInterface => new readonly class($exception) implements ProvidesInertiaPropertyInterface {
+                    public function __construct(private RuntimeException $exception) {}
+
+                    public function toInertiaProperty(PropertyContext $prop): mixed
+                    {
+                        throw $this->exception;
+                    }
+                },
+                rescue: true,
+            ),
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertArrayNotHasKey('stats', $page['props']);
+        $this->assertSame(['stats'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
+    }
+
+    public function test_defer_prop_without_rescue_rethrows_exception(): void
+    {
+        $exception = new RuntimeException('Failed to load notifications');
+
+        $this->expectExceptionObject($exception);
+
+        $this->makePage($this->makePartialRequest('notifications'), [
+            'notifications' => new DeferProp(
+                new CallableResolver(),
+                static fn(): never => throw $exception,
+            ),
+        ], exceptionReporter: fn(Throwable $exception) => $this->fail('Non-rescued exception must propagate'));
+    }
+
+    public function test_rescued_defer_prop_returned_by_closure_is_also_omitted(): void
+    {
+        $exception = new RuntimeException('Failed to load notifications');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('notifications'), [
+            'notifications' => static fn(): DeferProp => new DeferProp(
+                new CallableResolver(),
+                static fn(): never => throw $exception,
+                rescue: true,
+            ),
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertArrayNotHasKey('notifications', $page['props']);
+        $this->assertSame(['notifications'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
+    }
+
+    public function test_rescued_props_are_reset_between_resolutions(): void
+    {
+        $callableResolver = new CallableResolver();
+        $reported = [];
+        $propsResolver = new PropsResolver(
+            $callableResolver,
+            new CustomPropResolver($callableResolver),
+            exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+                $reported[] = $exception;
+            },
+        );
+
+        $request = $this->makePartialRequest('notifications');
+        $exception = new RuntimeException('Failed to load notifications');
+
+        [$failedProps, $failedMetadata] = $propsResolver->resolve($request, 'TestComponent', [], [
+            'notifications' => new DeferProp(
+                $callableResolver,
+                static fn(): never => throw $exception,
+                rescue: true,
+            ),
+        ]);
+
+        $this->assertSame([], $failedProps);
+        $this->assertSame(['notifications'], $failedMetadata['rescuedProps']);
+
+        [$props, $metadata] = $propsResolver->resolve($request, 'TestComponent', [], [
+            'notifications' => new DeferProp($callableResolver, static fn(): array => ['message'], rescue: true),
+        ]);
+
+        $this->assertSame(['notifications' => ['message']], $props);
+        $this->assertArrayNotHasKey('rescuedProps', $metadata);
+        $this->assertSame([$exception], $reported);
     }
 
     public function test_excluded_props_are_not_resolved_on_initial_load(): void
@@ -1027,11 +1169,12 @@ final class PropsResolverTest extends TestCase
      * @param  array<string, mixed>  $props
      * @return array<string, mixed>
      */
-    protected function makePage(ServerRequestInterface $request, array $props): array
+    protected function makePage(ServerRequestInterface $request, array $props, ?Closure $exceptionReporter = null): array
     {
         $propsResolver = new PropsResolver(
             new CallableResolver(),
             new CustomPropResolver(new CallableResolver()),
+            exceptionReporter: $exceptionReporter,
         );
 
         [$resolvedProps, $resolvedMetadata] = $propsResolver->resolve($request, 'TestComponent', [], $props);

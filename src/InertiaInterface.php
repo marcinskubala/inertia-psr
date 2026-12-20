@@ -102,7 +102,7 @@ interface InertiaInterface
     /**
      * Create a deferred property.
      */
-    public function defer(Closure $callback, string $group = 'default'): DeferProp;
+    public function defer(Closure $callback, string $group = 'default', bool $rescue = false): DeferProp;
 
     /**
      * Create a merge property.

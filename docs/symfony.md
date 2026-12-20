@@ -251,6 +251,8 @@ services:
 ```
 > `version('dev')` is fine for local setup examples. In production, replace it with a real asset version or build hash.
 
+When using `defer(..., rescue: true)`, rescued exceptions are written to the PHP error log by default. To use Symfony's exception reporting or logging instead, supply a `Closure(Throwable): void` as the optional `exceptionReporter` argument of `PropsResolver` through a custom service factory.
+
 ## 6. Create the root HTML template
 
 Create `templates/inertia/app.php`:

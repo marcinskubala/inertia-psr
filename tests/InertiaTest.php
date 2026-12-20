@@ -685,6 +685,16 @@ final class InertiaTest extends TestCase
         );
     }
 
+    public function test_defer_can_create_a_rescuable_prop(): void
+    {
+        $inertia = $this->createInertia();
+
+        $prop = $inertia->defer(static fn(): string => 'value', 'notifications', rescue: true);
+
+        $this->assertTrue($prop->shouldRescue());
+        $this->assertSame('notifications', $prop->group());
+    }
+
     public function test_merge_returns_merge_prop(): void
     {
         $inertia = $this->createInertia();

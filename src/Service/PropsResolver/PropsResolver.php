@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Service\PropsResolver;
 
+use Closure;
 use MaskuLabs\InertiaPsr\Helper\RequestHelper;
 use MaskuLabs\InertiaPsr\Property\PropertyContext;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
@@ -14,13 +15,16 @@ use MaskuLabs\InertiaPsr\Props\DeferrableInterface;
 use MaskuLabs\InertiaPsr\Props\IgnoreFirstLoadInterface;
 use MaskuLabs\InertiaPsr\Props\MergeableInterface;
 use MaskuLabs\InertiaPsr\Props\OnceableInterface;
+use MaskuLabs\InertiaPsr\Props\RescuableInterface;
 use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 use MaskuLabs\InertiaPsr\Service\CustomPropResolver\CustomPropResolverInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
 use Psr\Http\Message\ServerRequestInterface;
+use Throwable;
 use Yiisoft\Arrays\ArrayHelper;
 
+use function error_log;
 use function in_array;
 use function is_array;
 use function count;
@@ -84,6 +88,12 @@ class PropsResolver implements PropsResolverInterface
     protected array $deferredProps = [];
 
     /**
+     * Property paths whose resolution errors were rescued.
+     * @var list<string>
+     */
+    protected array $rescuedProps = [];
+
+    /**
      * The props that should be appended to existing client-side data.
      *
      * @var array<int, string>
@@ -134,11 +144,13 @@ class PropsResolver implements PropsResolverInterface
 
     /**
      * Create a new props resolver instance.
+     * @param (Closure(Throwable): void)|null $exceptionReporter Reporter for rescued exceptions. Defaults to the PHP error log.
      */
     public function __construct(
         protected CallableResolverInterface $callableResolver,
         protected CustomPropResolverInterface $valueResolver,
         protected bool $exposeSharedPropKeys = true,
+        protected ?Closure $exceptionReporter = null,
     ) {}
 
     /**
@@ -160,6 +172,7 @@ class PropsResolver implements PropsResolverInterface
 
     protected function init(): void
     {
+        $this->rescuedProps = [];
         $this->isPartial = RequestHelper::isPartial($this->request, $this->component);
         $this->isInertia = RequestHelper::isInertia($this->request);
         $this->only = RequestHelper::parsePropsFromHeader($this->request, Header::PartialOnly);
@@ -232,6 +245,7 @@ class PropsResolver implements PropsResolverInterface
             'deepMergeProps' => $this->deepMergeProps,
             'matchPropsOn' => $this->matchPropsOn,
             'deferredProps' => $this->deferredProps,
+            'rescuedProps' => $this->rescuedProps,
             'scrollProps' => $this->scrollProps,
             'onceProps' => $this->onceProps,
         ], fn($value) => count($value) > 0);
@@ -281,6 +295,10 @@ class PropsResolver implements PropsResolverInterface
                 }
 
                 $value = $this->resolveValue($prop, $path, $props);
+            }
+
+            if (in_array($path, $this->rescuedProps, true)) {
+                continue;
             }
 
             $this->collectMetadata($prop, $path);
@@ -426,29 +444,39 @@ class PropsResolver implements PropsResolverInterface
             $value->configureMergeIntent($this->request);
         }
 
-        //        $value = $this->resolveCallable($value);
-        $value = $this->callableResolver->resolve($value);
+        $shouldRescue = $value instanceof RescuableInterface && $value->shouldRescue();
 
-        if ($value instanceof ProvidesInertiaPropertyInterface) {
-            $value = $value->toInertiaProperty(new PropertyContext($path, $siblings, $this->request));
+        try {
+            $value = $this->callableResolver->resolve($value);
+
+            if ($value instanceof ProvidesInertiaPropertyInterface) {
+                $value = $value->toInertiaProperty(new PropertyContext($path, $siblings, $this->request));
+            }
+
+            return $this->valueResolver->resolve($value);
+        } catch (Throwable $exception) {
+            if (!$shouldRescue) {
+                throw $exception;
+            }
+
+            $this->reportRescuedException($exception);
+            $this->rescuedProps[] = $path;
+
+            return null;
+        }
+    }
+
+    /**
+     * Report a rescued exception without exposing it in the page response.
+     */
+    protected function reportRescuedException(Throwable $exception): void
+    {
+        if ($this->exceptionReporter !== null) {
+            ($this->exceptionReporter)($exception);
+            return;
         }
 
-        $value = $this->valueResolver->resolve($value);
-        //        if ($value instanceof Arrayable) {
-        //            $value = $value->toArray();
-        //        }
-        //        if ($value instanceof PromiseInterface) {
-        //            $value = $value->wait();
-        //        }
-        //        if ($value instanceof Responsable) {
-        //            $response = $value->toResponse($this->request);
-        //
-        //            if (method_exists($response, 'getData')) {
-        //                $value = $response->getData(true);
-        //            }
-        //        }
-
-        return $value;
+        error_log((string) $exception);
     }
 
     /**

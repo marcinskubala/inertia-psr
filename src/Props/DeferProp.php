@@ -6,7 +6,7 @@ namespace MaskuLabs\InertiaPsr\Props;
 
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 
-class DeferProp implements DeferrableInterface, IgnoreFirstLoadInterface, MergeableInterface, OnceableInterface
+class DeferProp implements DeferrableInterface, IgnoreFirstLoadInterface, MergeableInterface, OnceableInterface, RescuableInterface
 {
     use DefersPropsTrait;
     use MergesPropsTrait;
@@ -23,6 +23,7 @@ class DeferProp implements DeferrableInterface, IgnoreFirstLoadInterface, Mergea
         protected CallableResolverInterface $callableResolver,
         callable $callback,
         protected ?string $group = null,
+        protected bool $rescue = false,
     ) {
         $this->callback = $callback;
         $this->defer($this->group);
@@ -34,5 +35,13 @@ class DeferProp implements DeferrableInterface, IgnoreFirstLoadInterface, Mergea
     public function __invoke(): mixed
     {
         return $this->callableResolver->resolve($this->callback);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function shouldRescue(): bool
+    {
+        return $this->rescue;
     }
 }
