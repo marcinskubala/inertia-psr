@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Tests\Service;
 
+use DateTimeImmutable;
 use HttpSoft\Message\ServerRequest;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Property\RenderContext;
@@ -1003,6 +1004,21 @@ final class PropsResolverTest extends TestCase
 
         $this->assertSame(['You have a new follower'], $page['props']['auth']['notifications']);
         $this->assertSame(['admin'], $page['props']['auth']['roles']);
+    }
+
+    public function test_arrays_matching_callable_syntax_are_not_invoked(): void
+    {
+        $value = [DateTimeImmutable::class, 'getLastErrors'];
+
+        $this->assertIsCallable($value);
+
+        $page = $this->makePage(new ServerRequest(), [
+            'config' => [
+                'fields' => $value,
+            ],
+        ]);
+
+        $this->assertSame($value, $page['props']['config']['fields']);
     }
 
     /**
