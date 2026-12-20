@@ -80,9 +80,13 @@ class Middleware implements MiddlewareInterface
             };
         }
 
-        $response = $handler
-            ->handle($request)
-            ->withHeader('Vary', Header::Inertia->value);
+        $response = $handler->handle($request);
+
+        $vary = array_filter(array_map(trim(...), explode(',', $response->getHeaderLine('Vary'))));
+        $response = [...$vary, Header::Inertia->value]
+                |> array_unique(...)
+                |> (fn($x) => implode(', ', $x))
+                |> (fn($x) => $response->withHeader('Vary', $x));
 
         if ($isRedirect = $this->isRedirect($response)) {
             $this->reflash($request);
@@ -100,8 +104,7 @@ class Middleware implements MiddlewareInterface
             $response = $this->onVersionChange($request, $response);
         }
 
-        $bodySize = $response->getBody()->getSize();
-        if ($response->getStatusCode() === 200 && ($bodySize === null || $bodySize === 0)) {
+        if ($response->getStatusCode() === 200 && $response->getBody()->getSize() === 0) {
             $response = $this->onEmptyResponse($request, $response);
         }
 

@@ -74,10 +74,14 @@ final class MiddlewareTest extends TestCase
         $this->assertSame([], $middleware->shareOnce(new ServerRequest()));
     }
 
-    public function test_process_shares_default_props_and_adds_vary_header(): void
+    #[DataProvider('varyHeaderCases')]
+    public function test_process_shares_default_props_and_adds_vary_header(string|array|null $vary, string $expected): void
     {
         $request = new ServerRequest(method: 'GET', uri: '/dashboard');
         $response = new Response();
+        if ($vary !== null) {
+            $response = $response->withHeader('Vary', $vary);
+        }
 
         $inertia = $this->createMock(InertiaInterface::class);
         $alwaysProp = $this->createMock(AlwaysProp::class);
@@ -116,7 +120,17 @@ final class MiddlewareTest extends TestCase
 
         $result = $middleware->process($request, $handler);
 
-        $this->assertSame(Header::Inertia->value, $result->getHeaderLine('Vary'));
+        $this->assertSame($expected, $result->getHeaderLine('Vary'));
+    }
+
+    public static function varyHeaderCases(): iterable
+    {
+        yield 'no header' => [null, 'X-Inertia'];
+        yield 'existing header' => ['Accept-Language', 'Accept-Language, X-Inertia'];
+        yield 'already present' => ['X-Inertia', 'X-Inertia'];
+        yield 'multiple headers' => [['Accept-Encoding', 'Accept-Language'], 'Accept-Encoding, Accept-Language, X-Inertia'];
+        yield 'duplicates and empty tokens' => ['Accept-Encoding, X-Inertia, , Accept-Encoding', 'Accept-Encoding, X-Inertia'];
+        yield 'empty header' => ['', 'X-Inertia'];
     }
 
     public function test_process_shares_once_props_using_share_once_for_closures(): void
@@ -551,6 +565,72 @@ final class MiddlewareTest extends TestCase
         $result = $middleware->process($request, $handler);
 
         $this->assertSame($backResponse, $result);
+    }
+
+    #[DataProvider('nonEmptyBodyCases')]
+    public function test_process_does_not_redirect_when_body_is_non_empty_or_its_size_is_unknown(?int $size): void
+    {
+        $request = new ServerRequest(method: 'GET', uri: '/download')
+            ->withHeader(Header::Inertia->value, 'true')
+            ->withHeader(Header::Version->value, 'v1');
+
+        $body = $this->createMock(StreamInterface::class);
+        $body->expects($this->once())->method('getSize')->willReturn($size);
+        $body->expects($this->never())->method('getContents');
+        $body->expects($this->never())->method('read');
+
+        $response = new Response(statusCode: 200)->withBody($body);
+        $inertia = $this->createMock(InertiaInterface::class);
+        $inertia->method('getVersion')->willReturn('v1');
+        $inertia->expects($this->never())->method('back');
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $middleware = new Middleware(
+            $inertia,
+            new ResponseFactory(),
+            $this->createStub(FlashInterface::class),
+            $this->createStub(SessionInterface::class),
+        );
+
+        $result = $middleware->process($request, $handler);
+
+        $this->assertSame(200, $result->getStatusCode());
+        $this->assertSame($body, $result->getBody());
+    }
+
+    public static function nonEmptyBodyCases(): iterable
+    {
+        yield 'unknown stream size' => [null];
+        yield 'one-byte body' => [1];
+        yield 'known file size' => [1024];
+    }
+
+    public function test_process_preserves_zero_as_response_content(): void
+    {
+        $request = new ServerRequest(method: 'GET', uri: '/count')
+            ->withHeader(Header::Inertia->value, 'true');
+
+        $response = new Response(statusCode: 200);
+        $response->getBody()->write('0');
+
+        $inertia = $this->createMock(InertiaInterface::class);
+        $inertia->method('getVersion')->willReturn('');
+        $inertia->expects($this->never())->method('back');
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $middleware = new Middleware(
+            $inertia,
+            new ResponseFactory(),
+            $this->createStub(FlashInterface::class),
+            $this->createStub(SessionInterface::class),
+        );
+
+        $result = $middleware->process($request, $handler);
+
+        $this->assertSame(200, $result->getStatusCode());
+        $this->assertSame('0', (string) $result->getBody());
     }
 
     public function test_process_changes_302_to_303_for_put_requests(): void
