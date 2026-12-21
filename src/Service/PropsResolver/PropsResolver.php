@@ -228,14 +228,28 @@ class PropsResolver implements PropsResolverInterface, BroadcastPropsResolverInt
 
     protected function init(): void
     {
-        $this->rescuedProps = [];
-        $this->liveProps = [];
+        $this->resetMetadata();
+
         $this->isPartial = RequestHelper::isPartial($this->request, $this->component);
         $this->isInertia = RequestHelper::isInertia($this->request);
         $this->only = RequestHelper::parsePropsFromHeader($this->request, Header::PartialOnly);
         $this->except = RequestHelper::parsePropsFromHeader($this->request, Header::PartialExcept);
         $this->resetProps = RequestHelper::parsePropsFromHeader($this->request, Header::Reset) ?? [];
         $this->loadedOnceProps = RequestHelper::parsePropsFromHeader($this->request, Header::ExceptOnceProps) ?? [];
+    }
+
+    protected function resetMetadata(): void
+    {
+        $this->deferredProps = [];
+        $this->rescuedProps = [];
+        $this->mergeProps = [];
+        $this->prependProps = [];
+        $this->deepMergeProps = [];
+        $this->matchPropsOn = [];
+        $this->scrollProps = [];
+        $this->onceProps = [];
+        $this->liveProps = [];
+        $this->sharedPropKeys = [];
     }
 
     /**
@@ -321,7 +335,7 @@ class PropsResolver implements PropsResolverInterface, BroadcastPropsResolverInt
         $result = [];
 
         foreach ($props as $key => $value) {
-            $path = $prefix === '' ? $key : "{$prefix}.{$key}";
+            $path = $prefix === '' ? (string) $key : "{$prefix}.{$key}";
             $prop = $value;
 
             // On partial requests, we only include props that match the paths

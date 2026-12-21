@@ -1335,6 +1335,54 @@ final class PropsResolverTest extends TestCase
         $this->assertArrayNotHasKey('liveProps', $metadata);
     }
 
+    public function test_all_prop_metadata_is_reset_between_resolutions(): void
+    {
+        $callableResolver = new CallableResolver();
+        $resolver = new PropsResolver($callableResolver, new CustomPropResolver($callableResolver));
+
+        [, $metadata] = $resolver->resolve(new ServerRequest(), 'First', ['auth' => ['user' => 'Ada']], [
+            'deferred' => new DeferProp($callableResolver, static fn(): string => 'later'),
+            'append' => new MergeProp($callableResolver, [['id' => 1]])->matchOn('id'),
+            'prepend' => new MergeProp($callableResolver, [1])->prepend(),
+            'deep' => new MergeProp($callableResolver, ['nested' => [1]])->deepMerge(),
+            'scroll' => new ScrollProp($callableResolver, ['data' => [['id' => 1]]], $this->makeScrollMetadata()),
+            'once' => new OnceProp($callableResolver, static fn(): string => 'once'),
+            'live' => new LiveProp($callableResolver, 'paid', 'Updated', 'orders'),
+        ]);
+
+        foreach ([
+            'sharedProps',
+            'mergeProps',
+            'prependProps',
+            'deepMergeProps',
+            'matchPropsOn',
+            'deferredProps',
+            'scrollProps',
+            'onceProps',
+            'liveProps',
+        ] as $key) {
+            $this->assertArrayHasKey($key, $metadata);
+        }
+
+        [$props, $metadata] = $resolver->resolve(new ServerRequest(), 'Second', [], ['plain' => 'value']);
+
+        $this->assertSame(['plain' => 'value'], $props);
+        $this->assertSame([], $metadata);
+    }
+
+    public function test_resolves_indexed_props_at_the_root(): void
+    {
+        $callableResolver = new CallableResolver();
+        $resolver = new PropsResolver($callableResolver, new CustomPropResolver($callableResolver));
+
+        [$props, $metadata] = $resolver->resolve(new ServerRequest(), 'Page', [], [
+            new AlwaysProp($callableResolver, 'value'),
+        ]);
+
+        $this->assertSame(['value'], $props);
+        $this->assertSame([], $metadata);
+    }
+
     /**
      * Resolve the given props through the Inertia response and return the page data.
      *
