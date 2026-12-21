@@ -8,11 +8,14 @@ use BackedEnum;
 use Closure;
 use InvalidArgumentException;
 use LogicException;
+use MaskuLabs\InertiaPsr\Broadcasting\BroadcastEventInterface;
+use MaskuLabs\InertiaPsr\Broadcasting\Channel;
 use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Flash\Flash;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\LiveProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
@@ -21,7 +24,10 @@ use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
 use MaskuLabs\InertiaPsr\Response\ResponseFactoryInterface;
 use MaskuLabs\InertiaPsr\Response\ResponseInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
+use MaskuLabs\InertiaPsr\Service\CustomPropResolver\CustomPropResolver;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Service\PropsResolver\BroadcastPropsResolverInterface;
+use MaskuLabs\InertiaPsr\Service\PropsResolver\PropsResolver;
 use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Ssr\ConfiguresSsrRequestsInterface;
@@ -59,6 +65,7 @@ class Inertia implements InertiaInterface
         protected ?GatewayInterface $gateway = null,
         protected ?RequestRecorderInterface $recorder = null,
         protected bool $preserveBigIntegers = false,
+        protected ?BroadcastPropsResolverInterface $broadcastPropsResolver = null,
     ) {}
 
     /**
@@ -264,6 +271,31 @@ class Inertia implements InertiaInterface
     public function scroll(mixed $value, ProvidesScrollMetadataInterface|Closure $metadata, string $wrapper = 'data'): ScrollProp
     {
         return new ScrollProp($this->callableResolver, $value, $metadata, $wrapper);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function live(mixed $value, string|BroadcastEventInterface|array|null $on = null, string|Channel|array|null $channel = null, ?int $throttle = null): LiveProp
+    {
+        return new LiveProp($this->callableResolver, $value, $on, $channel, $throttle);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function broadcastProps(array $props): array
+    {
+        $resolver = $this->broadcastPropsResolver ?? new PropsResolver(
+            $this->callableResolver,
+            new CustomPropResolver($this->callableResolver),
+        );
+
+        return [
+            '__inertia' => [
+                'props' => $resolver->resolveBroadcastProps($this->request, $props),
+            ],
+        ];
     }
 
     /**

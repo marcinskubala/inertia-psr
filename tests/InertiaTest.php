@@ -16,6 +16,7 @@ use MaskuLabs\InertiaPsr\Inertia;
 use MaskuLabs\InertiaPsr\Middleware\Middleware;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\LiveProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
@@ -23,9 +24,11 @@ use MaskuLabs\InertiaPsr\Props\ScrollProp\ProvidesScrollMetadataInterface;
 use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
 use MaskuLabs\InertiaPsr\Response\ResponseFactoryInterface;
 use MaskuLabs\InertiaPsr\Response\ResponseInterface;
+use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolver;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 use MaskuLabs\InertiaPsr\Service\FlashResolver\FlashResolver;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Service\PropsResolver\BroadcastPropsResolverInterface;
 use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
@@ -823,6 +826,48 @@ final class InertiaTest extends TestCase
         );
     }
 
+    public function test_live_returns_live_prop(): void
+    {
+        $inertia = $this->createInertia(callableResolver: new CallableResolver());
+
+        $prop = $inertia->live(static fn(): int => 42, on: 'Updated', channel: 'orders', throttle: 500);
+
+        $this->assertInstanceOf(LiveProp::class, $prop);
+        $this->assertSame(42, $prop());
+        $this->assertSame(500, $prop->liveThrottle());
+        $this->assertSame([
+            ['channel' => ['name' => 'orders', 'type' => 'public'], 'events' => ['Updated']],
+        ], $prop->liveListeners());
+    }
+
+    public function test_broadcast_props_returns_resolved_inertia_payload(): void
+    {
+        $inertia = $this->createInertia(callableResolver: new CallableResolver());
+
+        $this->assertSame([
+            '__inertia' => ['props' => ['order.status' => 'paid', 'total' => 42]],
+        ], $inertia->broadcastProps([
+            'order.status' => static fn(): string => 'paid',
+            'total' => 42,
+        ]));
+    }
+
+    public function test_broadcast_props_uses_configured_resolver(): void
+    {
+        $request = new ServerRequest(method: 'POST', uri: '/orders');
+        $resolver = $this->createMock(BroadcastPropsResolverInterface::class);
+        $resolver->expects($this->once())
+            ->method('resolveBroadcastProps')
+            ->with($request, ['order.status' => 'paid'])
+            ->willReturn(['order.status' => 'resolved']);
+
+        $inertia = $this->createInertia(request: $request, broadcastPropsResolver: $resolver);
+
+        $this->assertSame([
+            '__inertia' => ['props' => ['order.status' => 'resolved']],
+        ], $inertia->broadcastProps(['order.status' => 'paid']));
+    }
+
     public function test_once_returns_once_prop(): void
     {
         $inertia = $this->createInertia();
@@ -848,6 +893,7 @@ final class InertiaTest extends TestCase
         ?CallableResolverInterface $callableResolver = null,
         ?GatewayInterface $gateway = null,
         bool $preserveBigIntegers = false,
+        ?BroadcastPropsResolverInterface $broadcastPropsResolver = null,
     ): Inertia {
         return new Inertia(
             request: $request ?? new ServerRequest(method: 'GET', uri: '/dashboard'),
@@ -858,6 +904,7 @@ final class InertiaTest extends TestCase
             flash: $flash ?? new Flash($this->createMock(FlashInterface::class)),
             gateway: $gateway,
             preserveBigIntegers: $preserveBigIntegers,
+            broadcastPropsResolver: $broadcastPropsResolver,
         );
     }
 }

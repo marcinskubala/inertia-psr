@@ -85,8 +85,8 @@ class Middleware implements MiddlewareInterface
         $vary = array_filter(array_map(trim(...), explode(',', $response->getHeaderLine('Vary'))));
         $response = [...$vary, Header::Inertia->value]
                 |> array_unique(...)
-                |> (fn($x) => implode(', ', $x))
-                |> (fn($x) => $response->withHeader('Vary', $x));
+                |> (static fn(array $x): string => implode(', ', $x))
+                |> (static fn(string $x): ResponseInterface => $response->withHeader('Vary', $x));
 
         if ($isRedirect = $this->isRedirect($response)) {
             $this->reflash($request);

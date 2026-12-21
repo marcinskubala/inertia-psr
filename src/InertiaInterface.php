@@ -8,9 +8,12 @@ use BackedEnum;
 use Closure;
 use CurlHandle;
 use LogicException;
+use MaskuLabs\InertiaPsr\Broadcasting\BroadcastEventInterface;
+use MaskuLabs\InertiaPsr\Broadcasting\Channel;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\LiveProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
@@ -137,6 +140,22 @@ interface InertiaInterface
      * @return ScrollProp<T>
      */
     public function scroll(mixed $value, ProvidesScrollMetadataInterface|Closure $metadata, string $wrapper = 'data'): ScrollProp;
+
+    /**
+     * Create a property that refreshes in response to broadcast events.
+     *
+     * @param string|BroadcastEventInterface|array<int, string|BroadcastEventInterface>|null $on
+     * @param string|Channel|array<int, string|Channel>|null $channel
+     */
+    public function live(mixed $value, string|BroadcastEventInterface|array|null $on = null, string|Channel|array|null $channel = null, ?int $throttle = null): LiveProp;
+
+    /**
+     * Resolve props to include in a broadcast payload.
+     *
+     * @param array<array-key, mixed> $props
+     * @return array{__inertia: array{props: array<array-key, mixed>}}
+     */
+    public function broadcastProps(array $props): array;
 
     /**
      * Create an once property.

@@ -19,6 +19,7 @@ use MaskuLabs\InertiaPsr\Props\MergeableInterface;
 use MaskuLabs\InertiaPsr\Props\OnceableInterface;
 use MaskuLabs\InertiaPsr\Props\RescuableInterface;
 use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
+use MaskuLabs\InertiaPsr\Props\SupportsLiveUpdatesInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 use MaskuLabs\InertiaPsr\Service\CustomPropResolver\CustomPropResolverInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
@@ -32,7 +33,7 @@ use function is_array;
 use function count;
 use function is_string;
 
-class PropsResolver implements PropsResolverInterface
+class PropsResolver implements PropsResolverInterface, BroadcastPropsResolverInterface
 {
     /**
      * The current request instance.
@@ -138,6 +139,13 @@ class PropsResolver implements PropsResolverInterface
     protected array $onceProps = [];
 
     /**
+     * Live listeners keyed by property path.
+     *
+     * @var array<string, array{listeners: list<array{channel: array{name: string, type: string}, events: list<string>}>, throttle?: int}>
+     */
+    protected array $liveProps = [];
+
+    /**
      * The top-level keys of shared props.
      *
      * @var array<int, string>
@@ -173,9 +181,55 @@ class PropsResolver implements PropsResolverInterface
         ];
     }
 
+    /**
+     * @inheritDoc
+     */
+    public function resolveBroadcastProps(ServerRequestInterface $request, array $props): array
+    {
+        // A broadcast can occur inside page prop resolution. Keep its context,
+        // rescued props and diagnostics independent of the page being rendered.
+        $resolver = clone $this;
+        $resolver->request = $request;
+        $resolver->component = '';
+        $resolver->rescuedProps = [];
+        $resolver->recorder = null;
+
+        return $resolver->resolveBroadcastValues($props);
+    }
+
+    /**
+     * @param array<array-key, mixed> $props
+     * @return array<array-key, mixed>
+     */
+    protected function resolveBroadcastValues(array $props, string $prefix = ''): array
+    {
+        $props = $this->resolvePropertyProviders($props);
+        $result = [];
+
+        foreach ($props as $key => $prop) {
+            $path = $prefix === '' ? (string) $key : "{$prefix}.{$key}";
+            $value = $this->resolveValue($prop, $path, $props);
+
+            if ($value !== $prop && $this->isPropType($value)) {
+                $value = $this->resolveValue($value, $path, $props);
+            }
+
+            if (in_array($path, $this->rescuedProps, true)) {
+                continue;
+            }
+
+            $result[$key] = is_array($value)
+                ? $this->resolveBroadcastValues($value, $path)
+                : $value;
+        }
+
+        return $result;
+    }
+
     protected function init(): void
     {
         $this->rescuedProps = [];
+        $this->liveProps = [];
         $this->isPartial = RequestHelper::isPartial($this->request, $this->component);
         $this->isInertia = RequestHelper::isInertia($this->request);
         $this->only = RequestHelper::parsePropsFromHeader($this->request, Header::PartialOnly);
@@ -251,6 +305,7 @@ class PropsResolver implements PropsResolverInterface
             'rescuedProps' => $this->rescuedProps,
             'scrollProps' => $this->scrollProps,
             'onceProps' => $this->onceProps,
+            'liveProps' => $this->liveProps,
         ], fn($value) => count($value) > 0);
     }
 
@@ -306,6 +361,9 @@ class PropsResolver implements PropsResolverInterface
             }
 
             $this->collectMetadata($prop, $path);
+            if ($prop instanceof SupportsLiveUpdatesInterface && $prop->isLive()) {
+                $this->collectLiveMetadata($path, $prop, $parentWasResolved);
+            }
             $this->recorder?->propResolved((string) $path, $prop);
 
             // When the resolved value is an array, we recurse into it. If the
@@ -325,11 +383,19 @@ class PropsResolver implements PropsResolverInterface
      */
     protected function shouldIncludeInPartialResponse(mixed $prop, string $path, bool $parentWasResolved): bool
     {
-        if (! $this->isPartial || $prop instanceof AlwaysProp || $parentWasResolved) {
+        if (! $this->isPartial || $this->bypassesPartialFiltering($prop, $parentWasResolved)) {
             return true;
         }
 
         return $this->pathMatchesPartialRequest($path);
+    }
+
+    /**
+     * Determine whether a prop resolves independently of partial filters.
+     */
+    protected function bypassesPartialFiltering(mixed $prop, bool $parentWasResolved): bool
+    {
+        return $prop instanceof AlwaysProp || $parentWasResolved;
     }
 
     /**
@@ -355,6 +421,10 @@ class PropsResolver implements PropsResolverInterface
      */
     protected function excludeFromInitialResponse(mixed $prop, string $path): bool
     {
+        if ($prop instanceof SupportsLiveUpdatesInterface && $prop->isLive()) {
+            $this->collectLiveMetadata($path, $prop, false);
+        }
+
         // OptionalProp and DeferProp implement IgnoreFirstLoad and are never
         // sent on the initial page load. They still contribute deferred,
         // merge, and once metadata for the client to act on.
@@ -496,7 +566,8 @@ class PropsResolver implements PropsResolverInterface
             || $value instanceof DeferrableInterface
             || $value instanceof IgnoreFirstLoadInterface
             || $value instanceof MergeableInterface
-            || $value instanceof OnceableInterface;
+            || $value instanceof OnceableInterface
+            || $value instanceof SupportsLiveUpdatesInterface;
     }
 
     /**
@@ -588,6 +659,24 @@ class PropsResolver implements PropsResolverInterface
             'prop' => $path,
             'expiresAt' => $prop->expiresAt(),
         ];
+    }
+
+    /**
+     * Include listeners for live props, including those that bypass partial filters.
+     */
+    protected function collectLiveMetadata(string $path, SupportsLiveUpdatesInterface $prop, bool $parentWasResolved): void
+    {
+        if ($this->isPartial
+            && !$this->bypassesPartialFiltering($prop, $parentWasResolved)
+            && !$this->isIncludedInPartialMetadata($path)) {
+            return;
+        }
+
+        $this->liveProps[$path] = ['listeners' => $prop->liveListeners()];
+
+        if (($throttle = $prop->liveThrottle()) !== null) {
+            $this->liveProps[$path]['throttle'] = $throttle;
+        }
     }
 
     /**

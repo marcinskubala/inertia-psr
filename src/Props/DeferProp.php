@@ -6,10 +6,11 @@ namespace MaskuLabs\InertiaPsr\Props;
 
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 
-class DeferProp implements DeferrableInterface, IgnoreFirstLoadInterface, MergeableInterface, OnceableInterface, RescuableInterface
+class DeferProp implements DeferrableInterface, IgnoreFirstLoadInterface, MergeableInterface, OnceableInterface, RescuableInterface, SupportsLiveUpdatesInterface
 {
     use DefersPropsTrait;
     use MergesPropsTrait;
+    use HasLiveUpdatesTrait;
     use ResolvesOnceTrait;
 
     protected mixed $callback;

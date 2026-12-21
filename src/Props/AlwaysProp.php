@@ -6,8 +6,10 @@ namespace MaskuLabs\InertiaPsr\Props;
 
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 
-class AlwaysProp
+class AlwaysProp implements SupportsLiveUpdatesInterface
 {
+    use HasLiveUpdatesTrait;
+
     /**
      * Create a new always property instance. Always properties are included
      * in every Inertia response, even during partial reloads when only

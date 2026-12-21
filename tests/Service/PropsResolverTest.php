@@ -14,6 +14,7 @@ use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertyInterface;
 use MaskuLabs\InertiaPsr\Property\RenderContext;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\LiveProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
@@ -1240,6 +1241,98 @@ final class PropsResolverTest extends TestCase
         ]);
 
         $this->assertSame($value, $page['props']['config']['fields']);
+    }
+
+    public function test_live_prop_resolves_and_adds_metadata_for_nested_paths(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'orders.status' => new LiveProp(new CallableResolver(), 'paid', 'Updated', 'orders', 250),
+            'plain' => 'value',
+        ]);
+
+        $this->assertSame(['plain' => 'value', 'orders' => ['status' => 'paid']], $page['props']);
+        $this->assertSame([
+            'orders.status' => [
+                'listeners' => [['channel' => ['name' => 'orders', 'type' => 'public'], 'events' => ['Updated']]],
+                'throttle' => 250,
+            ],
+        ], $page['liveProps']);
+    }
+
+    public function test_live_listeners_are_present_even_when_deferred_optional_or_once_props_are_omitted(): void
+    {
+        $callableResolver = new CallableResolver();
+        $callback = static function (): never {
+            throw new RuntimeException('An omitted prop must not be resolved.');
+        };
+        $request = new ServerRequest()
+            ->withHeader('X-Inertia', 'true')
+            ->withHeader('X-Inertia-Except-Once-Props', 'once');
+
+        $page = $this->makePage($request, [
+            'deferred' => new DeferProp($callableResolver, $callback)->live('Updated', 'orders'),
+            'optional' => new OptionalProp($callableResolver, $callback)->live('Updated', 'orders'),
+            'once' => new OnceProp($callableResolver, $callback)->live('Updated', 'orders'),
+        ]);
+
+        $metadata = [
+            'listeners' => [['channel' => ['name' => 'orders', 'type' => 'public'], 'events' => ['Updated']]],
+        ];
+        $this->assertSame([], $page['props']);
+        $this->assertSame(['deferred' => $metadata, 'optional' => $metadata, 'once' => $metadata], $page['liveProps']);
+        $this->assertSame(['default' => ['deferred']], $page['deferredProps']);
+        $this->assertArrayHasKey('once', $page['onceProps']);
+    }
+
+    public function test_partial_reload_updates_selected_listeners_and_always_props(): void
+    {
+        $callableResolver = new CallableResolver();
+        $page = $this->makePage($this->makePartialRequest('selected'), [
+            'selected' => new LiveProp($callableResolver, 1, 'SelectedChanged', 'example'),
+            'ignored' => new LiveProp($callableResolver, 2, 'IgnoredChanged', 'example'),
+            'always' => new AlwaysProp($callableResolver, 3)->live('AlwaysChanged', 'example'),
+        ]);
+
+        $this->assertSame(['selected' => 1, 'always' => 3], $page['props']);
+        $this->assertSame(['selected', 'always'], array_keys($page['liveProps']));
+        $this->assertSame(['SelectedChanged'], $page['liveProps']['selected']['listeners'][0]['events']);
+        $this->assertSame(['AlwaysChanged'], $page['liveProps']['always']['listeners'][0]['events']);
+    }
+
+    public function test_children_of_resolved_parent_refresh_listeners_outside_partial_filters(): void
+    {
+        $page = $this->makePage($this->makePartialRequest('profile.name'), [
+            'profile' => static fn(): array => [
+                'name' => 'Jonathan',
+                'status' => new LiveProp(new CallableResolver(), 'online', 'Updated', 'profile'),
+            ],
+        ]);
+
+        $this->assertSame(['profile' => ['name' => 'Jonathan', 'status' => 'online']], $page['props']);
+        $this->assertArrayHasKey('profile.status', $page['liveProps']);
+    }
+
+    public function test_live_prop_returned_by_closure_is_unwrapped(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'status' => static fn(): LiveProp => new LiveProp(new CallableResolver(), 'paid', 'Updated', 'orders'),
+        ]);
+
+        $this->assertSame('paid', $page['props']['status']);
+        $this->assertArrayHasKey('status', $page['liveProps']);
+    }
+
+    public function test_live_metadata_does_not_leak_between_resolutions(): void
+    {
+        $callableResolver = new CallableResolver();
+        $resolver = new PropsResolver($callableResolver, new CustomPropResolver($callableResolver));
+        [, $metadata] = $resolver->resolve(new ServerRequest(), 'First', [], [
+            'status' => new LiveProp($callableResolver, 'paid', 'Updated', 'orders'),
+        ]);
+        $this->assertArrayHasKey('liveProps', $metadata);
+
+        [, $metadata] = $resolver->resolve(new ServerRequest(), 'Second', [], ['status' => 'paid']);
+        $this->assertArrayNotHasKey('liveProps', $metadata);
     }
 
     /**
