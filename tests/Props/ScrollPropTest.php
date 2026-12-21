@@ -33,7 +33,16 @@ final class ScrollPropTest extends TestCase
                 return null;
             }
 
+            public function rememberPulled(string $key, array $data): void {}
+
+            public function pullRemembered(string $key): array
+            {
+                return [];
+            }
+
             public function set(string $key, mixed $value = true): void {}
+
+            public function replace(string $key, mixed $value): void {}
 
             public function reflash(): void {}
         });

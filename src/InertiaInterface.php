@@ -209,6 +209,17 @@ interface InertiaInterface
     public function pullFlashed(): array;
 
     /**
+     * Remove the given keys from the flashed data.
+     * @param BackedEnum|UnitEnum|string|array<int, BackedEnum|UnitEnum|string> $keys
+     */
+    public function forgetFlashed(BackedEnum|UnitEnum|string|array $keys): InertiaInterface;
+
+    /**
+     * Restore flash data consumed by page resolution when the page is discarded.
+     */
+    public function reflashPulled(): void;
+
+    /**
      * Redirect request inside inertia scope (internal 303 response for inertia)
      */
     public function redirect(string $url): PsrResponseInterface;

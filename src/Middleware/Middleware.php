@@ -88,12 +88,14 @@ class Middleware implements MiddlewareInterface
                 |> (static fn(array $x): string => implode(', ', $x))
                 |> (static fn(string $x): ResponseInterface => $response->withHeader('Vary', $x));
 
-        if ($isRedirect = $this->isRedirect($response)) {
+        $isRedirect = $this->isRedirect($response);
+
+        if ($isRedirect || $this->isLocationResponse($response)) {
             $this->reflash($request);
         }
 
         if (!RequestHelper::isInertia($request)) {
-            return $response;
+            return $this->resolvePageData($response);
         }
 
         if ($this->shouldStoreCurrentUrl($request, $response)) {
@@ -106,6 +108,10 @@ class Middleware implements MiddlewareInterface
 
         if ($response->getStatusCode() === 200 && $response->getBody()->getSize() === 0) {
             $response = $this->onEmptyResponse($request, $response);
+
+            if ($this->isRedirect($response)) {
+                $this->reflash($request);
+            }
         }
 
         if ($response->getStatusCode() === 302 && in_array($request->getMethod(), ['PUT', 'PATCH', 'DELETE', 'QUERY'])) {
@@ -114,6 +120,21 @@ class Middleware implements MiddlewareInterface
 
         if ($isRedirect && $this->redirectHasFragment($response) && !RequestHelper::isPrefetch($request)) {
             $response = $this->onRedirectWithFragment($request, $response);
+        }
+
+        return $this->resolvePageData($response);
+    }
+
+    /**
+     * Resolve the final page while the request's session is still available.
+     */
+    protected function resolvePageData(ResponseInterface $response): ResponseInterface
+    {
+        if ($response instanceof InertiaResponseInterface
+            && !$this->isRedirect($response)
+            && !$this->isLocationResponse($response)
+        ) {
+            $response->getPageData();
         }
 
         return $response;
@@ -177,6 +198,7 @@ class Middleware implements MiddlewareInterface
     public function onVersionChange(ServerRequestInterface $serverRequest, ResponseInterface $response): ResponseInterface
     {
         $this->flash->reflash();
+        $this->inertia->reflashPulled();
         return $this->inertia->location((string) $serverRequest->getUri())
             ->withHeader(Header::Version->value, $this->inertia->getVersion());
     }
@@ -199,6 +221,15 @@ class Middleware implements MiddlewareInterface
         if ($flashed = $this->inertia->getFlashed()) {
             $this->flash->set(SessionKey::FlashData->value, $flashed);
         }
+    }
+
+    /**
+     * Determine if the response instructs the client to visit another location.
+     */
+    protected function isLocationResponse(ResponseInterface $response): bool
+    {
+        return $response->getStatusCode() === 409
+            && $response->hasHeader(Header::Location->value);
     }
 
     protected function isRedirect(ResponseInterface $response): bool

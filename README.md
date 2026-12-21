@@ -209,7 +209,7 @@ The package includes support for:
 - optional SSR middleware
 - HTTP SSR gateway integration
 
-To use the full Inertia request / response flow correctly, register the package middleware in your PSR-15 middleware stack.
+To use the full Inertia request / response flow correctly, register the package middleware in your PSR-15 middleware stack. The core middleware resolves the final Inertia page before returning, without forcing HTML rendering. Register any session middleware outside the Inertia middleware so flash data and session-dependent props are resolved before the session is committed.
 
 Framework-specific wiring may differ, so see the integration examples for concrete setups.
 

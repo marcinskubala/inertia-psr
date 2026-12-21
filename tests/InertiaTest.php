@@ -22,13 +22,18 @@ use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
 use MaskuLabs\InertiaPsr\Props\ScrollProp\ProvidesScrollMetadataInterface;
 use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
+use MaskuLabs\InertiaPsr\Response\ResponseFactory as InertiaResponseFactory;
 use MaskuLabs\InertiaPsr\Response\ResponseFactoryInterface;
 use MaskuLabs\InertiaPsr\Response\ResponseInterface;
+use MaskuLabs\InertiaPsr\Response\StreamFactoryInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolver;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
+use MaskuLabs\InertiaPsr\Service\CustomPropResolver\CustomPropResolver;
 use MaskuLabs\InertiaPsr\Service\FlashResolver\FlashResolver;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Service\PageResolver\PageResolver;
 use MaskuLabs\InertiaPsr\Service\PropsResolver\BroadcastPropsResolverInterface;
+use MaskuLabs\InertiaPsr\Service\PropsResolver\PropsResolver;
 use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
 use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
@@ -36,6 +41,7 @@ use MaskuLabs\InertiaPsr\Ssr\HttpGateway;
 use MaskuLabs\InertiaPsr\Ssr\Middleware as SsrMiddleware;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
+use MaskuLabs\InertiaPsr\Tests\Flash\ArrayFlash;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
@@ -708,6 +714,153 @@ final class InertiaTest extends TestCase
         $inertia = $this->createInertia(flash: new Flash($flashStorage));
 
         $this->assertSame(['success' => 'Saved successfully'], $inertia->pullFlashed());
+    }
+
+    public function test_forget_flashed_delegates_to_flash_service_and_is_chainable(): void
+    {
+        $storage = $this->createMock(FlashInterface::class);
+        $storage->method('get')->willReturn(['toast' => 'Saved', 'keep' => 'Keep']);
+        $storage->expects($this->once())->method('replace')
+            ->with(SessionKey::FlashData->value, ['keep' => 'Keep']);
+
+        $inertia = $this->createInertia(flash: new Flash($storage));
+
+        $this->assertSame($inertia, $inertia->forgetFlashed('toast'));
+    }
+
+    #[DataProvider('assetVersionPageCases')]
+    public function test_asset_version_change_preserves_flash_until_next_page(bool $resolvePage): void
+    {
+        $request = new ServerRequest(method: 'GET', uri: '/dashboard')
+            ->withHeader(Header::Inertia->value, 'true')
+            ->withHeader(Header::Version->value, 'old');
+        $data = ['success' => 'Saved', 'id' => PHP_INT_MAX];
+        $storage = new ArrayFlash([SessionKey::FlashData->value => $data]);
+
+        $flash = new Flash($storage);
+        $flashResolver = new FlashResolver($flash);
+        $callableResolver = new CallableResolver();
+        $pageResolver = new PageResolver(
+            new PropsResolver($callableResolver, new CustomPropResolver($callableResolver)),
+            $flashResolver,
+        );
+        $responseFactory = new InertiaResponseFactory(
+            new PsrResponseFactory(),
+            $this->createStub(StreamFactoryInterface::class),
+            $pageResolver,
+            $flash,
+        );
+        $session = $this->createStub(SessionInterface::class);
+        $inertia = $this->createInertia(
+            request: $request,
+            responseFactory: $responseFactory,
+            session: $session,
+            flash: $flash,
+            callableResolver: $callableResolver,
+            preserveBigIntegers: true,
+        );
+        $inertia->version('new');
+
+        $middleware = new Middleware($inertia, new PsrResponseFactory(), $storage, $session);
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturnCallback(function () use ($inertia, $resolvePage, $flash): ResponseInterface {
+            $response = $inertia->render('Dashboard');
+
+            if ($resolvePage) {
+                $this->assertSame([
+                    'success' => 'Saved',
+                    'id' => ['$bigint' => (string) PHP_INT_MAX],
+                ], $response->getPageData()['flash']);
+                $this->assertSame([], $flash->getFlashed());
+            }
+
+            return $response;
+        });
+
+        $response = $middleware->process($request, $handler);
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame('/dashboard', $response->getHeaderLine(Header::Location->value));
+        $this->assertSame('new', $response->getHeaderLine(Header::Version->value));
+        $storage->reset();
+        $this->assertSame(['flash' => $data], $flashResolver->resolveFlashData());
+        $this->assertSame([], $flashResolver->resolveFlashData());
+    }
+
+    public static function assetVersionPageCases(): array
+    {
+        return [
+            'already resolved page' => [true],
+            'lazy page' => [false],
+        ];
+    }
+
+    public function test_integration_can_reset_flash_state_between_worker_requests(): void
+    {
+        $previousFlash = ['previous' => 'First user'];
+        $currentFlash = ['current' => 'Second user'];
+        $storage = new ArrayFlash([SessionKey::FlashData->value => $previousFlash]);
+
+        $flash = new Flash($storage);
+        $callableResolver = new CallableResolver();
+        $responseFactory = new InertiaResponseFactory(
+            new PsrResponseFactory(),
+            $this->createStub(StreamFactoryInterface::class),
+            new PageResolver(
+                new PropsResolver($callableResolver, new CustomPropResolver($callableResolver)),
+                new FlashResolver($flash),
+            ),
+            $flash,
+        );
+        $session = $this->createStub(SessionInterface::class);
+
+        // A non-Inertia visit can resolve its page only after middleware returns.
+        $firstRequest = new ServerRequest(method: 'GET', uri: '/dashboard');
+        $firstInertia = $this->createInertia(
+            request: $firstRequest,
+            responseFactory: $responseFactory,
+            session: $session,
+            flash: $flash,
+            callableResolver: $callableResolver,
+        );
+        $firstMiddleware = new Middleware($firstInertia, new PsrResponseFactory(), $storage, $session);
+        $firstHandler = $this->createStub(RequestHandlerInterface::class);
+        $firstHandler->method('handle')->willReturnCallback(
+            static fn(): ResponseInterface => $firstInertia->render('Dashboard'),
+        );
+
+        $firstResponse = $firstMiddleware->process($firstRequest, $firstHandler);
+        $this->assertInstanceOf(ResponseInterface::class, $firstResponse);
+        $this->assertSame($previousFlash, $firstResponse->getPageData()['flash']);
+
+        // Simulate the framework resetting its shared adapter before the next request.
+        $storage->reset();
+        $storage->set(SessionKey::FlashData->value, $currentFlash);
+
+        $secondRequest = new ServerRequest(method: 'GET', uri: '/dashboard')
+            ->withHeader(Header::Inertia->value, 'true')
+            ->withHeader(Header::Version->value, 'old');
+        $secondInertia = $this->createInertia(
+            request: $secondRequest,
+            responseFactory: $responseFactory,
+            session: $session,
+            flash: $flash,
+            callableResolver: $callableResolver,
+        );
+        $secondInertia->version('new');
+
+        $secondMiddleware = new Middleware($secondInertia, new PsrResponseFactory(), $storage, $session);
+        $secondHandler = $this->createStub(RequestHandlerInterface::class);
+        $secondHandler->method('handle')->willReturnCallback(function () use ($secondInertia, $currentFlash): ResponseInterface {
+            $response = $secondInertia->render('Dashboard');
+
+            $this->assertSame($currentFlash, $response->getPageData()['flash']);
+
+            return $response;
+        });
+
+        $this->assertSame(409, $secondMiddleware->process($secondRequest, $secondHandler)->getStatusCode());
+        $this->assertSame($currentFlash, $storage->get(SessionKey::FlashData->value));
     }
 
     public function test_flash_data_survives_two_redirects_and_is_consumed_once(): void

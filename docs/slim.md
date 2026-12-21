@@ -83,6 +83,11 @@ use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 
 final class NativeFlash implements FlashInterface
 {
+    /**
+     * @var array<string, array<string, mixed>>
+     */
+    private array $pulled = [];
+
     public function get(string $key): mixed
     {
         return $_SESSION['_flash'][$key] ?? null;
@@ -96,14 +101,42 @@ final class NativeFlash implements FlashInterface
         return $value;
     }
 
+    public function rememberPulled(string $key, array $data): void
+    {
+        $this->pulled[$key] = [
+            ...($this->pulled[$key] ?? []),
+            ...$data,
+        ];
+    }
+
+    public function pullRemembered(string $key): array
+    {
+        $data = $this->pulled[$key] ?? [];
+        unset($this->pulled[$key]);
+
+        return $data;
+    }
+
     public function set(string $key, mixed $value = true): void
     {
         $_SESSION['_flash'][$key] = $value;
     }
 
+    public function replace(string $key, mixed $value): void
+    {
+        if (array_key_exists($key, $_SESSION['_flash'] ?? [])) {
+            $_SESSION['_flash'][$key] = $value;
+        }
+    }
+
     public function reflash(): void
     {
         $_SESSION['_flash'] = $_SESSION['_flash'] ?? [];
+    }
+
+    public function reset(): void
+    {
+        $this->pulled = [];
     }
 }
 ```
@@ -275,7 +308,13 @@ $app->run();
 ```
 Register `EnsureGetOnRedirect` globally, outside middleware that may short-circuit the request with a redirect (such as authentication or rate limiting). Slim executes middleware in reverse registration order. This middleware does not require session access.
 
-Custom flash adapters must implement `FlashInterface::pull()` to retrieve and immediately remove a message, so flash data is consumed when an Inertia page is resolved.
+Custom flash adapters must implement `FlashInterface::pull()` to retrieve and immediately remove a message, so flash data is consumed when an Inertia page is resolved. They must also implement `replace()` to update an existing message without extending its lifetime. This is used by `Inertia::forgetFlashed()`.
+
+The `rememberPulled()` and `pullRemembered()` methods keep consumed page flash data in request-local adapter state so it can be restored if the page is discarded.
+
+Use the same `FlashInterface` adapter instance for Inertia, middleware and the page/flash resolvers within a request.
+
+The core `Flash` service is stateless. The integration owns the lifetime of the flash adapter: use a fresh adapter for every request, or reset its request-local bookkeeping after the previous response has finished resolving and before the next request (for example, in a RoadRunner worker). The example adapter provides `reset()` for this purpose; it does not modify session flash data. This method is not part of `FlashInterface`. Concurrent requests must use distinct instances.
 
 ## 6. Create the root Inertia template
 

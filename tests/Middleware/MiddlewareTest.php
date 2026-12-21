@@ -311,6 +311,37 @@ final class MiddlewareTest extends TestCase
         $middleware->process($request, $handler);
     }
 
+    #[DataProvider('locationResponseCases')]
+    public function test_process_reflashes_only_inertia_location_responses(int $status, string $header, bool $preserve): void
+    {
+        $request = new ServerRequest(method: 'POST', uri: '/users')
+            ->withHeader(Header::Inertia->value, 'true');
+        $response = new Response(statusCode: $status)->withHeader($header, '/dashboard');
+
+        $inertia = $this->createMock(InertiaInterface::class);
+        $inertia->expects($this->exactly($preserve ? 1 : 0))
+            ->method('getFlashed')->willReturn(['success' => 'Saved']);
+        $flash = $this->createMock(FlashInterface::class);
+        $flash->expects($this->exactly($preserve ? 1 : 0))
+            ->method('set')->with(SessionKey::FlashData->value, ['success' => 'Saved']);
+
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+        $middleware = new Middleware($inertia, new ResponseFactory(), $flash, $this->createStub(SessionInterface::class));
+
+        $this->assertSame($status, $middleware->process($request, $handler)->getStatusCode());
+    }
+
+    public static function locationResponseCases(): array
+    {
+        return [
+            'location response' => [409, Header::Location->value, true],
+            'ordinary conflict' => [409, 'Location', false],
+            'fragment redirect header alone' => [409, Header::Redirect->value, false],
+            'other status' => [204, Header::Location->value, false],
+        ];
+    }
+
     public function test_process_returns_response_unchanged_for_non_inertia_request(): void
     {
         $request = new ServerRequest(method: 'GET', uri: '/dashboard');
@@ -355,6 +386,54 @@ final class MiddlewareTest extends TestCase
         $result = $middleware->process($request, $handler);
 
         $this->assertSame(200, $result->getStatusCode());
+    }
+
+    #[DataProvider('pageResolutionCases')]
+    public function test_process_resolves_only_final_inertia_pages(
+        bool $inertiaRequest,
+        int $status,
+        bool $location,
+        bool $resolve,
+    ): void {
+        $request = new ServerRequest(method: 'GET', uri: '/dashboard');
+        if ($inertiaRequest) {
+            $request = $request->withHeader(Header::Inertia->value, 'true');
+        }
+
+        $response = $this->createMock(InertiaResponseInterface::class);
+        $response->method('withHeader')->willReturnSelf();
+        $response->method('getStatusCode')->willReturn($status);
+        $response->method('hasHeader')->willReturnMap([
+            [Header::Location->value, $location],
+        ]);
+        $response->method('getHeaderLine')->willReturn('');
+        $response->expects($this->never())->method('getBody');
+        $response->expects($resolve ? $this->once() : $this->never())
+            ->method('getPageData')
+            ->willReturn([]);
+
+        $inertia = $this->createStub(InertiaInterface::class);
+        $inertia->method('getVersion')->willReturn('');
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $middleware = new Middleware(
+            $inertia,
+            new ResponseFactory(),
+            $this->createStub(FlashInterface::class),
+            $this->createStub(SessionInterface::class),
+        );
+
+        $this->assertSame($response, $middleware->process($request, $handler));
+    }
+
+    public static function pageResolutionCases(): iterable
+    {
+        yield 'initial HTML page' => [false, 200, false, true];
+        yield 'Inertia error page' => [true, 422, false, true];
+        yield 'HTML redirect' => [false, 302, false, false];
+        yield 'Inertia redirect' => [true, 302, false, false];
+        yield 'Inertia location response' => [true, 409, true, false];
     }
 
     #[DataProvider('previousLocationCases')]
@@ -442,9 +521,15 @@ final class MiddlewareTest extends TestCase
             ->withHeader(Header::Inertia->value, 'true')
             ->withHeader(Header::Version->value, 'old-version');
 
-        $handledResponse = $redirect
-            ? new Response(statusCode: 302)->withHeader('Location', '/users#row-1')
-            : new Response(statusCode: 200);
+        if ($redirect) {
+            $handledResponse = new Response(statusCode: 302)->withHeader('Location', '/users#row-1');
+        } else {
+            $handledResponse = $this->createMock(InertiaResponseInterface::class);
+            $handledResponse->method('withHeader')->willReturnSelf();
+            $handledResponse->method('getStatusCode')->willReturn(200);
+            $handledResponse->expects($this->never())->method('getPageData');
+            $handledResponse->expects($this->never())->method('getBody');
+        }
         $locationResponse = new Response(statusCode: 409)->withHeader(Header::Location->value, '/users');
 
         $inertia = $this->createMock(InertiaInterface::class);
@@ -529,6 +614,10 @@ final class MiddlewareTest extends TestCase
             ->method('get')
             ->with('errors')
             ->willReturn([]);
+        $flash->expects($this->once())->method('set')
+            ->with(SessionKey::FlashData->value, ['success' => 'Saved']);
+        $inertia->expects($this->once())->method('getFlashed')
+            ->willReturn(['success' => 'Saved']);
 
         $inertia
             ->expects($this->once())
@@ -776,6 +865,7 @@ final class MiddlewareTest extends TestCase
         $flash
             ->expects($this->once())
             ->method('reflash');
+        $inertia->expects($this->once())->method('reflashPulled');
 
         $inertia
             ->expects($this->once())

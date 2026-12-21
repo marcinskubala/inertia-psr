@@ -416,6 +416,23 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
+    public function forgetFlashed(BackedEnum|UnitEnum|string|array $keys): InertiaInterface
+    {
+        $this->flash->forgetFlashed($keys);
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function reflashPulled(): void
+    {
+        $this->flash->reflashPulled();
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function redirect(string $url): PsrResponseInterface
     {
         return $this->psrResponseFactory
