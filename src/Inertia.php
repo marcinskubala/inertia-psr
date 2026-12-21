@@ -211,22 +211,6 @@ class Inertia implements InertiaInterface
     }
 
     /**
-     * Exclude the given paths from server-side rendering.
-     *
-     * @param  array<int, string>|string  $paths
-     */
-    //    public function withoutSsr(array|string $paths): void
-    //    {
-    //        $gateway = app(Gateway::class);
-    //
-    //        if (! $gateway instanceof ExcludesSsrPaths) {
-    //            throw new LogicException('The configured SSR gateway does not support excluding paths from server-side rendering.');
-    //        }
-    //
-    //        $gateway->except($paths);
-    //    }
-
-    /**
      * @inheritDoc
      */
     public function optional(Closure $callback): OptionalProp

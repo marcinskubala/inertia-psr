@@ -765,12 +765,6 @@ class PropsResolver implements PropsResolverInterface, BroadcastPropsResolverInt
             }
 
             $value = $this->valueResolver->resolve($value);
-            //            if ($value instanceof Closure) {
-            //                $value = App::call($value);
-            //            }
-            //            if ($value instanceof Arrayable) {
-            //                $value = $value->toArray();
-            //            }
 
             $this->ensurePathIsTraversable($props, $key);
             ArrayHelper::setValueByPath($props, $key, $value);
@@ -799,12 +793,6 @@ class PropsResolver implements PropsResolverInterface, BroadcastPropsResolverInt
             }
 
             $current[$segment] = $this->valueResolver->resolve($current[$segment]);
-            //            if ($current[$segment] instanceof Closure) {
-            //                $current[$segment] = App::call($current[$segment]);
-            //            }
-            //            if ($current[$segment] instanceof Arrayable) {
-            //                $current[$segment] = $current[$segment]->toArray();
-            //            }
 
             if (! is_array($current[$segment])) {
                 return;
