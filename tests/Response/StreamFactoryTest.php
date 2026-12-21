@@ -10,6 +10,7 @@ use MaskuLabs\InertiaPsr\Support\Header;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\StreamFactoryInterface as PsrStreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
+use RuntimeException;
 
 final class StreamFactoryTest extends TestCase
 {
@@ -228,6 +229,63 @@ PHP,
                 ),
             );
         } finally {
+            @unlink($viewPath);
+        }
+    }
+
+    public function test_html_stream_view_data_cannot_replace_template_path(): void
+    {
+        $viewPath = $this->createViewFile('<?php echo $view;');
+        $otherViewPath = $this->createViewFile('<?php echo "Wrong template";');
+
+        try {
+            $stream = $this->createMock(StreamInterface::class);
+            $psrStreamFactory = $this->createMock(PsrStreamFactoryInterface::class);
+            $psrStreamFactory->expects($this->once())
+                ->method('createStream')
+                ->with($otherViewPath)
+                ->willReturn($stream);
+
+            $factory = new StreamFactory($psrStreamFactory);
+
+            $this->assertSame($stream, $factory->htmlStream([], $viewPath, [
+                'view' => $otherViewPath,
+                '__view' => $otherViewPath,
+                '__params' => [],
+            ]));
+        } finally {
+            @unlink($viewPath);
+            @unlink($otherViewPath);
+        }
+    }
+
+    public function test_html_stream_closes_its_buffer_when_template_throws(): void
+    {
+        $viewPath = $this->createViewFile('<?php echo "Partial HTML"; throw new RuntimeException("View failed");');
+        $psrStreamFactory = $this->createMock(PsrStreamFactoryInterface::class);
+        $psrStreamFactory->expects($this->never())->method('createStream');
+        $factory = new StreamFactory($psrStreamFactory);
+
+        $level = ob_get_level();
+        ob_start();
+
+        try {
+            echo 'Outer output';
+
+            try {
+                $factory->htmlStream([], $viewPath, []);
+                $this->fail('Expected view rendering to throw.');
+            } catch (RuntimeException $exception) {
+                $this->assertSame('View failed', $exception->getMessage());
+            }
+
+            $this->assertSame($level + 1, ob_get_level());
+            $this->assertSame('Outer output', ob_get_contents());
+        } finally {
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
+
             @unlink($viewPath);
         }
     }
