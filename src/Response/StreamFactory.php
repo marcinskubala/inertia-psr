@@ -13,6 +13,7 @@ use JsonException;
 
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
+use const EXTR_SKIP;
 
 final class StreamFactory implements StreamFactoryInterface
 {

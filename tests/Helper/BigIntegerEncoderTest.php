@@ -10,6 +10,11 @@ use MaskuLabs\InertiaPsr\Helper\BigIntegerEncoder;
 use PHPUnit\Framework\TestCase;
 use stdClass;
 
+use const JSON_ERROR_RECURSION;
+use const JSON_THROW_ON_ERROR;
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
+
 final class BigIntegerEncoderTest extends TestCase
 {
     public function test_only_unsafe_integers_are_wrapped(): void
@@ -44,10 +49,10 @@ final class BigIntegerEncoderTest extends TestCase
     public function test_objects_keep_their_json_representation(): void
     {
         $id = 900719925474099987;
-        $plain = new readonly class($id) {
+        $plain = new readonly class ($id) {
             public function __construct(public int $id) {}
         };
-        $serializable = new readonly class($id) implements JsonSerializable {
+        $serializable = new readonly class ($id) implements JsonSerializable {
             public function __construct(private int $id) {}
 
             public function jsonSerialize(): array
@@ -56,7 +61,7 @@ final class BigIntegerEncoderTest extends TestCase
             }
         };
         $date = new DateTimeImmutable('2026-10-01T10:00:00+00:00');
-        $derivedDate = new class('2026-10-01T10:00:00+00:00') extends DateTimeImmutable {};
+        $derivedDate = new class ('2026-10-01T10:00:00+00:00') extends DateTimeImmutable {};
 
         $result = BigIntegerEncoder::encode([
             'plain' => $plain,

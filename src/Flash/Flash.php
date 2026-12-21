@@ -10,6 +10,7 @@ use UnitEnum;
 
 use function is_string;
 use function is_array;
+use function array_key_exists;
 
 final readonly class Flash
 {
@@ -113,33 +114,6 @@ final readonly class Flash
     }
 
     /**
-     * An exact key takes precedence over dot notation, as in Laravel.
-     *
-     * @param array<array-key, mixed> $data
-     */
-    private function forgetKey(array &$data, string|int $key): void
-    {
-        if (array_key_exists($key, $data)) {
-            unset($data[$key]);
-            return;
-        }
-
-        $segments = explode('.', (string) $key);
-        $last = array_pop($segments);
-        $current = &$data;
-
-        foreach ($segments as $segment) {
-            if (!is_array($current[$segment] ?? null)) {
-                return;
-            }
-
-            $current = &$current[$segment];
-        }
-
-        unset($current[$last]);
-    }
-
-    /**
      * Flash data to be included with the next response. Unlike regular props,
      * flash data is not persisted in the browser's history state, making it
      * ideal for one-time notifications like toasts or highlights.
@@ -164,5 +138,32 @@ final readonly class Flash
         );
 
         return $this;
+    }
+
+    /**
+     * An exact key takes precedence over dot notation, as in Laravel.
+     *
+     * @param array<array-key, mixed> $data
+     */
+    private function forgetKey(array &$data, string|int $key): void
+    {
+        if (array_key_exists($key, $data)) {
+            unset($data[$key]);
+            return;
+        }
+
+        $segments = explode('.', (string) $key);
+        $last = array_pop($segments);
+        $current = &$data;
+
+        foreach ($segments as $segment) {
+            if (!is_array($current[$segment] ?? null)) {
+                return;
+            }
+
+            $current = &$current[$segment];
+        }
+
+        unset($current[$last]);
     }
 }

@@ -15,6 +15,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+use const CURLOPT_TIMEOUT;
+
 final class HttpGatewayTest extends TestCase
 {
     #[DataProvider('disabledCases')]
@@ -259,5 +261,4 @@ final class HttpGatewayTest extends TestCase
 
         $this->assertSame(['first', 'second'], $calls);
     }
-
 }

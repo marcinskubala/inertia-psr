@@ -9,6 +9,8 @@ use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
 use PHPUnit\Framework\TestCase;
 
+use const PHP_INT_MAX;
+
 final class FlashTest extends TestCase
 {
     public function test_get_flashed_returns_empty_array_when_storage_returns_null(): void

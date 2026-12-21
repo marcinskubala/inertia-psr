@@ -45,6 +45,7 @@ use Yiisoft\Arrays\ArrayHelper;
 
 use function is_array;
 use function is_string;
+use function count;
 
 /** @psalm-suppress ClassMustBeFinal */
 class Inertia implements InertiaInterface

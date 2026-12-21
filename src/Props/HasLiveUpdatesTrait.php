@@ -10,6 +10,10 @@ use MaskuLabs\InertiaPsr\Broadcasting\Channel;
 use ReflectionClass;
 use Throwable;
 
+use function in_array;
+use function is_array;
+use function is_string;
+
 trait HasLiveUpdatesTrait
 {
     protected bool $live = false;

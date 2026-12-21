@@ -11,6 +11,10 @@ use SplObjectStorage;
 use stdClass;
 use UnitEnum;
 
+use function is_array;
+use function is_int;
+use function is_object;
+
 final readonly class BigIntegerEncoder
 {
     private const int MAX_SAFE_INTEGER = 9007199254740991;

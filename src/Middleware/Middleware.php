@@ -126,21 +126,6 @@ class Middleware implements MiddlewareInterface
     }
 
     /**
-     * Resolve the final page while the request's session is still available.
-     */
-    protected function resolvePageData(ResponseInterface $response): ResponseInterface
-    {
-        if ($response instanceof InertiaResponseInterface
-            && !$this->isRedirect($response)
-            && !$this->isLocationResponse($response)
-        ) {
-            $response->getPageData();
-        }
-
-        return $response;
-    }
-
-    /**
      * Determine if this Inertia visit should update the previous location.
      */
     public function shouldStoreCurrentUrl(ServerRequestInterface $request, ResponseInterface $response): bool
@@ -152,26 +137,6 @@ class Middleware implements MiddlewareInterface
             && $request->getHeaderLine('X-Requested-With') === 'XMLHttpRequest'
             && !RequestHelper::isPrefetch($request)
             && !$this->isPartialReload($request, $response);
-    }
-
-    /**
-     * Store the current URL in the session.
-     */
-    protected function storeCurrentUrl(ServerRequestInterface $request): void
-    {
-        if ($this->session instanceof PreviousLocationInterface) {
-            $this->session->storePreviousLocation($request);
-        }
-    }
-
-    /**
-     * Determine if the request reloads the same component that was rendered.
-     */
-    protected function isPartialReload(ServerRequestInterface $request, ResponseInterface $response): bool
-    {
-        return $request->getHeaderLine(Header::PartialComponent->value) !== ''
-            && $response instanceof InertiaResponseInterface
-            && RequestHelper::isPartial($request, $response->getPage()->component);
     }
 
     /**
@@ -211,6 +176,41 @@ class Middleware implements MiddlewareInterface
     {
         $errors = $this->flash->get('errors') ?: [];
         return (object) $errors;
+    }
+
+    /**
+     * Resolve the final page while the request's session is still available.
+     */
+    protected function resolvePageData(ResponseInterface $response): ResponseInterface
+    {
+        if ($response instanceof InertiaResponseInterface
+            && !$this->isRedirect($response)
+            && !$this->isLocationResponse($response)
+        ) {
+            $response->getPageData();
+        }
+
+        return $response;
+    }
+
+    /**
+     * Store the current URL in the session.
+     */
+    protected function storeCurrentUrl(ServerRequestInterface $request): void
+    {
+        if ($this->session instanceof PreviousLocationInterface) {
+            $this->session->storePreviousLocation($request);
+        }
+    }
+
+    /**
+     * Determine if the request reloads the same component that was rendered.
+     */
+    protected function isPartialReload(ServerRequestInterface $request, ResponseInterface $response): bool
+    {
+        return $request->getHeaderLine(Header::PartialComponent->value) !== ''
+            && $response instanceof InertiaResponseInterface
+            && RequestHelper::isPartial($request, $response->getPage()->component);
     }
 
     /**

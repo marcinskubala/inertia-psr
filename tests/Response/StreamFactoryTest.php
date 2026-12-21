@@ -12,6 +12,8 @@ use Psr\Http\Message\StreamFactoryInterface as PsrStreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 
+use const JSON_THROW_ON_ERROR;
+
 final class StreamFactoryTest extends TestCase
 {
     public function test_create_stream_returns_json_stream_for_inertia_request(): void

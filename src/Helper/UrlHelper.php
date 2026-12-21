@@ -8,6 +8,8 @@ use Psr\Http\Message\UriInterface;
 use Uri\Rfc3986\Uri;
 use Uri\WhatWg\Url;
 
+use function in_array;
+
 final readonly class UrlHelper
 {
     /**

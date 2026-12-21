@@ -109,7 +109,7 @@ final class PropsResolverTest extends TestCase
         $page = $this->makePage($this->makePartialRequest('stats'), [
             'stats' => new DeferProp(
                 new CallableResolver(),
-                static fn(): JsonSerializable => new readonly class($exception) implements JsonSerializable {
+                static fn(): JsonSerializable => new readonly class ($exception) implements JsonSerializable {
                     public function __construct(private RuntimeException $exception) {}
 
                     public function jsonSerialize(): never
@@ -312,7 +312,7 @@ final class PropsResolverTest extends TestCase
         $page = $this->makePage($this->makePartialRequest('stats'), [
             'stats' => new DeferProp(
                 new CallableResolver(),
-                static fn(): ProvidesInertiaPropertyInterface => new readonly class($exception) implements ProvidesInertiaPropertyInterface {
+                static fn(): ProvidesInertiaPropertyInterface => new readonly class ($exception) implements ProvidesInertiaPropertyInterface {
                     public function __construct(private RuntimeException $exception) {}
 
                     public function toInertiaProperty(PropertyContext $prop): mixed

@@ -51,6 +51,8 @@ use UnitEnum;
 use Yiisoft\Arrays\ArrayableInterface;
 use Yiisoft\Arrays\ArrayableTrait;
 
+use const PHP_INT_MAX;
+
 enum TestUnitEnum
 {
     case Dashboard;
@@ -372,7 +374,7 @@ final class InertiaTest extends TestCase
             ->with($secondRequest, ['status' => 'paid'])
             ->willReturn(['status' => 'resolved']);
 
-        $inertia = new class(
+        $inertia = new class (
             request: $firstRequest,
             psrResponseFactory: new PsrResponseFactory(),
             responseFactory: $responseFactory,

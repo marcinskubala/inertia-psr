@@ -6,6 +6,8 @@ namespace MaskuLabs\InertiaPsr\Tests\Flash;
 
 use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 
+use function array_key_exists;
+
 /**
  * Test adapter with separate session values and request-local bookkeeping.
  * Session expiration is intentionally not simulated.

@@ -9,6 +9,8 @@ use CurlHandle;
 use Yiisoft\Json\Json;
 use JsonException;
 
+use function is_array;
+
 use const CURLINFO_HTTP_CODE;
 use const CURLOPT_HTTPHEADER;
 use const CURLOPT_POST;
@@ -71,39 +73,6 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
     }
 
     /**
-     * Send the encoded page to the SSR server.
-     * @return array{int, string}
-     * @throws Exception
-     */
-    protected function requestPage(string $payload): array
-    {
-        $path = $this->devMode ? '/__inertia_ssr' : '/render';
-
-        $ch = $this->createCurlHandle();
-        curl_setopt($ch, CURLOPT_URL, $this->getUrl($path));
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-        $this->configureRequest($ch);
-        $response = curl_exec($ch);
-
-        if ($response === false) {
-            $error = curl_error($ch);
-            $code = curl_errno($ch);
-            unset($ch);
-            $this->handleRequestFailure($error, $code);
-        }
-
-        /** @var int $status */
-        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        unset($ch);
-
-        /** @var string $response */
-        return [$status, $response];
-    }
-
-    /**
      * @inheritDoc
      */
     public function disable(Closure|bool $condition): void
@@ -140,6 +109,49 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
     }
 
     /**
+     * Get the complete SSR URL by combining the base URL with the given path.
+     */
+    public function getUrl(string $path): string
+    {
+        $url = rtrim($this->url, '/');
+        $path = ltrim($path, '/');
+        return $url . '/' . $path;
+    }
+
+    /**
+     * Send the encoded page to the SSR server.
+     * @return array{int, string}
+     * @throws Exception
+     */
+    protected function requestPage(string $payload): array
+    {
+        $path = $this->devMode ? '/__inertia_ssr' : '/render';
+
+        $ch = $this->createCurlHandle();
+        curl_setopt($ch, CURLOPT_URL, $this->getUrl($path));
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        $this->configureRequest($ch);
+        $response = curl_exec($ch);
+
+        if ($response === false) {
+            $error = curl_error($ch);
+            $code = curl_errno($ch);
+            unset($ch);
+            $this->handleRequestFailure($error, $code);
+        }
+
+        /** @var int $status */
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+
+        /** @var string $response */
+        return [$status, $response];
+    }
+
+    /**
      * Apply the configured timeout and request customization.
      */
     protected function configureRequest(CurlHandle $handle): void
@@ -151,16 +163,6 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
         if ($this->requestConfigurator !== null) {
             ($this->requestConfigurator)($handle);
         }
-    }
-
-    /**
-     * Get the complete SSR URL by combining the base URL with the given path.
-     */
-    public function getUrl(string $path): string
-    {
-        $url = rtrim($this->url, '/');
-        $path = ltrim($path, '/');
-        return $url . '/' . $path;
     }
 
     /**

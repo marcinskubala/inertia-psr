@@ -22,6 +22,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\StreamFactoryInterface as PsrStreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 
+use const JSON_THROW_ON_ERROR;
+
 final class ResponseFactoryTest extends TestCase
 {
     public function test_create_response_returns_html_response_for_non_inertia_request(): void
