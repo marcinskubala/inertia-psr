@@ -189,7 +189,8 @@ interface InertiaInterface
     public function flash(BackedEnum|UnitEnum|string|array $key, mixed $value = null): InertiaInterface;
 
     /**
-     * Create a new redirect response to the previous location.
+     * Create a new redirect response to the previous local location.
+     * Only root-relative URLs and absolute URLs on the request origin are accepted.
      *
      * @param  array<string, string>  $headers
      */

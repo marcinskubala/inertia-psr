@@ -21,6 +21,7 @@
     "require": {
         "php": "^8.5",
         "ext-curl": "*",
+        "ext-uri": "*",
         "psr/http-server-middleware": "^1.0",
         "yiisoft/arrays": "^3.2",
         "yiisoft/json": "^1.1"

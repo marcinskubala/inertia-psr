@@ -12,6 +12,7 @@ use MaskuLabs\InertiaPsr\Broadcasting\BroadcastEventInterface;
 use MaskuLabs\InertiaPsr\Broadcasting\Channel;
 use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Flash\Flash;
+use MaskuLabs\InertiaPsr\Helper\UrlHelper;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
@@ -374,27 +375,26 @@ class Inertia implements InertiaInterface
      */
     public function back(int $status = 302, array $headers = [], string|false $fallback = false): PsrResponseInterface
     {
-        $referer = $this->request->getHeaderLine('Referer');
+        $requestUri = $this->request->getUri();
+        $url = count($this->request->getHeader('Referer')) === 1
+            ? UrlHelper::resolveLocalUrl($this->request->getHeaderLine('Referer'), $requestUri)
+            : null;
 
-        $url = $referer;
-
-        if ($url === '' && $this->session instanceof PreviousLocationInterface) {
-            $url = $this->session->getPreviousUrl() ?? '';
+        if ($url === null && $this->session instanceof PreviousLocationInterface) {
+            $url = UrlHelper::resolveLocalUrl($this->session->getPreviousUrl(), $requestUri);
         }
 
-        if ($url === '') {
-            $url = $fallback !== false ? $fallback : '/';
-        }
+        $url ??= $fallback !== false ? (UrlHelper::resolveLocalUrl($fallback, $requestUri) ?? '/') : '/';
 
-        $response = $this->psrResponseFactory
-            ->createResponse($status)
-            ->withHeader('Location', $url);
+        $response = $this->psrResponseFactory->createResponse($status);
 
         foreach ($headers as $name => $value) {
-            $response = $response->withHeader($name, $value);
+            if (strcasecmp($name, 'Location') !== 0) {
+                $response = $response->withHeader($name, $value);
+            }
         }
 
-        return $response;
+        return $response->withHeader('Location', $url);
     }
 
     /**

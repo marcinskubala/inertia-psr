@@ -626,7 +626,10 @@ final class InertiaTest extends TestCase
             ->method('getPreviousUrl')
             ->willReturn('https://example.com/users?page=2');
 
-        $inertia = $this->createInertia(session: $session);
+        $inertia = $this->createInertia(
+            request: new ServerRequest(uri: 'https://example.com/dashboard'),
+            session: $session,
+        );
 
         $this->assertSame('https://example.com/users?page=2', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
     }
@@ -653,6 +656,95 @@ final class InertiaTest extends TestCase
 
         $this->assertSame('/fallback', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
         $this->assertSame('/', $inertia->back()->getHeaderLine('Location'));
+    }
+
+    public function test_back_accepts_same_origin_absolute_url(): void
+    {
+        $request = new ServerRequest(uri: 'https://app.example.com/dashboard')
+            ->withHeader('Referer', 'https://APP.EXAMPLE.COM:443/users');
+
+        $session = $this->createMock(PreviousLocationInterface::class);
+        $session->expects($this->never())->method('getPreviousUrl');
+        $inertia = $this->createInertia(request: $request, session: $session);
+
+        $response = $inertia->back(fallback: '/fallback');
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('https://app.example.com/users', $response->getHeaderLine('Location'));
+    }
+
+    public function test_back_rejects_non_local_referer_and_uses_previous_url(): void
+    {
+        $request = new ServerRequest(uri: 'https://app.example.com/dashboard')
+            ->withHeader('Referer', 'https://example.org/users');
+        $session = $this->createMock(PreviousLocationInterface::class);
+        $session->expects($this->once())->method('getPreviousUrl')->willReturn('/previous');
+        $inertia = $this->createInertia(request: $request, session: $session);
+
+        $this->assertSame('/previous', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
+    }
+
+    public function test_back_rejects_multiple_referer_values(): void
+    {
+        $request = new ServerRequest(uri: 'https://app.example.com/dashboard')
+            ->withHeader('Referer', ['/first', '/second']);
+
+        $inertia = $this->createInertia(request: $request);
+
+        $this->assertSame('/fallback', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
+    }
+
+    public function test_back_rejects_absolute_urls_without_a_request_origin(): void
+    {
+        $request = new ServerRequest(uri: '/dashboard')
+            ->withHeader('Referer', 'https://app.example.com/users');
+        $inertia = $this->createInertia(request: $request);
+
+        $this->assertSame('/fallback', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
+    }
+
+    public function test_back_skips_non_local_previous_url_and_validates_fallback(): void
+    {
+        $request = new ServerRequest(uri: 'https://app.example.com/dashboard')
+            ->withHeader('Referer', 'https://example.org');
+        $session = $this->createStub(PreviousLocationInterface::class);
+        $session->method('getPreviousUrl')->willReturn('https://other.example.org/users');
+        $inertia = $this->createInertia(request: $request, session: $session);
+
+        $this->assertSame('/fallback', $inertia->back(fallback: '/fallback')->getHeaderLine('Location'));
+        $this->assertSame('https://app.example.com/fallback', $inertia->back(fallback: 'https://app.example.com/fallback')->getHeaderLine('Location'));
+        $this->assertSame('/', $inertia->back(fallback: 'https://example.org/fallback')->getHeaderLine('Location'));
+        $this->assertSame('/', $inertia->back(fallback: '//example.org/fallback')->getHeaderLine('Location'));
+        $this->assertSame('/', $inertia->back(fallback: "/\n/example.org")->getHeaderLine('Location'));
+        $this->assertSame('/', $inertia->back(fallback: ' /fallback')->getHeaderLine('Location'));
+        $this->assertSame('/', $inertia->back()->getHeaderLine('Location'));
+    }
+
+    public function test_back_does_not_allow_custom_location_header_to_override_validated_url(): void
+    {
+        $inertia = $this->createInertia();
+
+        $response = $inertia->back(
+            status: 303,
+            headers: ['location' => 'https://example.org', 'X-Test' => 'value'],
+            fallback: '/fallback',
+        );
+
+        $this->assertSame(303, $response->getStatusCode());
+        $this->assertSame('/fallback', $response->getHeaderLine('Location'));
+        $this->assertSame('value', $response->getHeaderLine('X-Test'));
+    }
+
+    public function test_location_still_supports_external_urls(): void
+    {
+        $request = new ServerRequest(uri: 'https://app.example.com/dashboard')
+            ->withHeader(Header::Inertia->value, 'true');
+        $inertia = $this->createInertia(request: $request);
+
+        $response = $inertia->location('https://example.org/users');
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame('https://example.org/users', $response->getHeaderLine(Header::Location->value));
     }
 
     public function test_redirect_returns_303_response_with_location_header(): void
