@@ -53,6 +53,7 @@ Constructor options:
 | `devMode` | `true` | Selects the Vite development endpoint instead of the production endpoint. |
 | `url` | `http://127.0.0.1:13714` | Base URL of the SSR engine, without the render endpoint suffix. |
 | `timeout` | `null` | Optional request timeout in seconds (fractional seconds are supported). |
+| `throwOnError` | `false` | Throw SSR request and rendering errors instead of falling back to client-side rendering. |
 
 The gateway sends the resolved page object as JSON in a POST request to
 `/__inertia_ssr` in development or `/render` in production.
@@ -191,12 +192,19 @@ server is not required to expose this health endpoint.
 
 If SSR is disabled or the gateway returns null, the middleware leaves the
 response unchanged so the normal client-side bootstrap can be used.
-The built-in gateway throws `MaskuLabs\InertiaPsr\Ssr\Exception` on transport
-or HTTP rendering errors instead of automatically falling back. On HTTP
-rendering errors, the exception can contain a `RenderFailed` event with the
-component, error type, hint and source location. Invalid JSON may also
-produce a `JsonException`. Handle these exceptions in your application's
-error-handling layer.
+By default, the built-in gateway logs transport, HTTP rendering and invalid
+SSR JSON errors to the PHP error log and returns null. This matches the
+Laravel adapter's fallback to client-side rendering. An empty SSR response
+also falls back to client-side rendering.
+
+Pass `throwOnError: true` to the gateway constructor to preserve exceptions,
+for example when testing SSR. Transport and HTTP rendering failures throw
+`MaskuLabs\InertiaPsr\Ssr\Exception`. On HTTP rendering errors, the exception
+contains a `RenderFailed` event with the component, error type, hint and
+source location. Invalid SSR JSON can throw a `JsonException`.
+
+Errors encoding the outgoing page and application exceptions outside SSR
+transport or response decoding are not suppressed.
 
 ## 8. Use a custom gateway
 

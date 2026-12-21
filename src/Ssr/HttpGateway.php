@@ -30,6 +30,7 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
         protected bool $devMode = true,
         protected string $url = 'http://127.0.0.1:13714',
         protected ?float $timeout = null,
+        protected bool $throwOnError = false,
     ) {}
 
     /**
@@ -43,16 +44,49 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
             return null;
         }
 
+        $payload = Json::encode($page);
+
+        try {
+            [$status, $response] = $this->requestPage($payload);
+
+            if ($status >= 400) {
+                $error = json_decode($response, true);
+                /** @var array<array-key, string>|null $error */
+                $error = is_array($error) ? array_filter($error, is_string(...)) : null;
+                $this->handleRenderFailure($page, $error);
+            }
+
+            $result = Response::createFromServerResponse($response);
+
+            return $result->head === '' && $result->body === '' ? null : $result;
+        } catch (Exception|JsonException $exception) {
+            if ($this->throwOnError) {
+                throw $exception;
+            }
+
+            error_log($exception->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
+     * Send the encoded page to the SSR server.
+     * @return array{int, string}
+     * @throws Exception
+     */
+    protected function requestPage(string $payload): array
+    {
         $path = $this->devMode ? '/__inertia_ssr' : '/render';
 
         $ch = $this->createCurlHandle();
         curl_setopt($ch, CURLOPT_URL, $this->getUrl($path));
         curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, Json::encode($page));
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
         $this->configureRequest($ch);
-        $response  = curl_exec($ch);
+        $response = curl_exec($ch);
 
         if ($response === false) {
             $error = curl_error($ch);
@@ -61,18 +95,12 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
             $this->handleRequestFailure($error, $code);
         }
 
+        /** @var int $status */
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         unset($ch);
 
         /** @var string $response */
-
-        if ($status >= 400) {
-            /** @var array<string, string|null>|null $error */
-            $error = json_decode($response, true);
-            $this->handleRenderFailure($page, $error);
-        }
-
-        return Response::createFromServerResponse($response);
+        return [$status, $response];
     }
 
     /**
@@ -162,7 +190,7 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
     /**
      * @throws Exception
      */
-    protected function handleRequestFailure(string $error, int $code): void
+    protected function handleRequestFailure(string $error, int $code): never
     {
         throw new Exception("cURL error ($code): $error");
     }
@@ -171,11 +199,11 @@ class HttpGateway implements ConfiguresSsrRequestsInterface, DisablesSsrInterfac
      * Handle an SSR rendering failure.
      *
      * @param array<string, mixed> $page
-     * @param array<string, string|null>|null $error
+     * @param array<array-key, string|null>|null $error
      *
      * @throws Exception
      */
-    protected function handleRenderFailure(array $page, ?array $error): void
+    protected function handleRenderFailure(array $page, ?array $error): never
     {
         $event = new RenderFailed(
             page: $page,

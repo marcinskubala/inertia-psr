@@ -14,6 +14,22 @@ use Psr\Http\Server\RequestHandlerInterface;
 
 final class MiddlewareTest extends TestCase
 {
+    public function test_keeps_unrendered_response_when_gateway_returns_null(): void
+    {
+        $page = ['component' => 'Dashboard'];
+        $gateway = $this->createMock(GatewayInterface::class);
+        $gateway->expects($this->once())->method('dispatch')->with($page)->willReturn(null);
+
+        $response = $this->createMock(ResponseInterface::class);
+        $response->method('getPageData')->willReturn($page);
+        $response->expects($this->never())->method('withViewData');
+
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $this->assertSame($response, new Middleware($gateway)->process(new ServerRequest(), $handler));
+    }
+
     public function test_reused_middleware_dispatches_each_page_separately(): void
     {
         $firstPage = ['component' => 'Page/A'];

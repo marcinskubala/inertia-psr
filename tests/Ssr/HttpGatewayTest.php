@@ -6,8 +6,11 @@ namespace MaskuLabs\InertiaPsr\Tests\Ssr;
 
 use Closure;
 use CurlHandle;
+use JsonException;
+use MaskuLabs\InertiaPsr\Ssr\ErrorType;
 use MaskuLabs\InertiaPsr\Ssr\Exception;
 use MaskuLabs\InertiaPsr\Ssr\HttpGateway;
+use MaskuLabs\InertiaPsr\Ssr\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -42,7 +45,7 @@ final class HttpGatewayTest extends TestCase
     public function test_enabled_gateway_attempts_http_request(Closure|bool $enabled, Closure|bool|null $condition): void
     {
         $gateway = $this->getMockBuilder(HttpGateway::class)
-            ->setConstructorArgs([$enabled])
+            ->setConstructorArgs(['enabled' => $enabled, 'throwOnError' => true])
             ->onlyMethods(['createCurlHandle'])
             ->getMock();
         $gateway
@@ -93,7 +96,7 @@ final class HttpGatewayTest extends TestCase
     public function test_disabling_ssr_replaces_previous_condition(): void
     {
         $gateway = $this->getMockBuilder(HttpGateway::class)
-            ->setConstructorArgs([true])
+            ->setConstructorArgs(['enabled' => true, 'throwOnError' => true])
             ->onlyMethods(['createCurlHandle'])
             ->getMock();
         $gateway
@@ -110,6 +113,96 @@ final class HttpGatewayTest extends TestCase
         $this->expectExceptionMessage('SSR dispatch attempted');
 
         $gateway->dispatch(['component' => 'Dashboard']);
+    }
+
+    public function test_transport_failure_falls_back_to_client_side_rendering(): void
+    {
+        $gateway = $this->getMockBuilder(HttpGateway::class)
+            ->setConstructorArgs([true])
+            ->onlyMethods(['createCurlHandle'])
+            ->getMock();
+        $gateway->expects($this->once())
+            ->method('createCurlHandle')
+            ->willThrowException(new Exception('SSR server unavailable'));
+
+        $this->assertNull($gateway->dispatch(['component' => 'Dashboard']));
+    }
+
+    #[DataProvider('unsuccessfulResponses')]
+    public function test_unsuccessful_ssr_response_falls_back_to_client_side_rendering(int $status, string $body): void
+    {
+        $gateway = $this->getMockBuilder(HttpGateway::class)
+            ->setConstructorArgs([true])
+            ->onlyMethods(['requestPage'])
+            ->getMock();
+        $gateway->expects($this->once())
+            ->method('requestPage')
+            ->willReturn([$status, $body]);
+
+        $this->assertNull($gateway->dispatch(['component' => 'Dashboard']));
+    }
+
+    public static function unsuccessfulResponses(): iterable
+    {
+        yield 'render error' => [500, '{"error":"Cannot render","type":"render"}'];
+        yield 'plain-text HTTP error' => [502, 'Bad gateway'];
+        yield 'unexpected error fields' => [500, '{"error":["invalid"],"type":123}'];
+        yield 'invalid JSON' => [200, 'Invalid JSON'];
+        yield 'empty response' => [200, ''];
+        yield 'null response' => [200, 'null'];
+        yield 'empty JSON object' => [200, '{}'];
+    }
+
+    public function test_render_failure_throws_detailed_exception_when_configured(): void
+    {
+        $gateway = $this->getMockBuilder(HttpGateway::class)
+            ->setConstructorArgs(['enabled' => true, 'throwOnError' => true])
+            ->onlyMethods(['requestPage'])
+            ->getMock();
+        $gateway->expects($this->once())
+            ->method('requestPage')
+            ->willReturn([500, '{"error":"Cannot render","type":"render","hint":"Check component","sourceLocation":"Dashboard.vue:1"}']);
+
+        try {
+            $gateway->dispatch(['component' => 'Dashboard']);
+            $this->fail('Expected an SSR exception.');
+        } catch (Exception $exception) {
+            $this->assertSame('Dashboard', $exception->component());
+            $this->assertSame(ErrorType::Render, $exception->type());
+            $this->assertSame('Check component', $exception->hint());
+            $this->assertSame('Dashboard.vue:1', $exception->sourceLocation());
+        }
+    }
+
+    public function test_invalid_ssr_json_throws_when_configured(): void
+    {
+        $gateway = $this->getMockBuilder(HttpGateway::class)
+            ->setConstructorArgs(['enabled' => true, 'throwOnError' => true])
+            ->onlyMethods(['requestPage'])
+            ->getMock();
+        $gateway->expects($this->once())
+            ->method('requestPage')
+            ->willReturn([200, 'Invalid JSON']);
+
+        $this->expectException(JsonException::class);
+
+        $gateway->dispatch(['component' => 'Dashboard']);
+    }
+
+    public function test_successful_ssr_response_is_returned(): void
+    {
+        $gateway = $this->getMockBuilder(HttpGateway::class)
+            ->setConstructorArgs([true])
+            ->onlyMethods(['requestPage'])
+            ->getMock();
+        $gateway->expects($this->once())
+            ->method('requestPage')
+            ->willReturn([200, '{"head":["<title>Dashboard</title>"],"body":"<div>Dashboard</div>"}']);
+
+        $this->assertEquals(
+            new Response('<title>Dashboard</title>', '<div>Dashboard</div>'),
+            $gateway->dispatch(['component' => 'Dashboard']),
+        );
     }
 
     #[DataProvider('requestTypes')]
