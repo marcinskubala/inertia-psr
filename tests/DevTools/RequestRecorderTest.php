@@ -33,7 +33,7 @@ use Yiisoft\Arrays\ArrayableInterface;
 
 final class RequestRecorderTest extends TestCase
 {
-    public function test_observes_page_lifecycle_without_eagerly_resolving_props(): void
+    public function test_observes_page_lifecycle_with_props_resolved_by_middleware(): void
     {
         $request = new ServerRequest(uri: '/dashboard');
         $recorder = $this->createMock(RequestRecorderInterface::class);
@@ -83,13 +83,15 @@ final class RequestRecorderTest extends TestCase
         $flash = new Flash($flashAdapter);
         $pageResolver = new PageResolver($propsResolver, new FlashResolver($flash), $recorder);
         $psrResponseFactory = new PsrResponseFactory();
+        $streamFactory = $this->createMock(StreamFactoryInterface::class);
+        $streamFactory->expects($this->never())->method('createStream');
         $session = $this->createStub(SessionInterface::class);
         $inertia = new Inertia(
             $request,
             $psrResponseFactory,
             new ResponseFactory(
                 $psrResponseFactory,
-                $this->createStub(StreamFactoryInterface::class),
+                $streamFactory,
                 $pageResolver,
                 $flash,
             ),
@@ -108,14 +110,20 @@ final class RequestRecorderTest extends TestCase
         $evaluations = 0;
         $handler = $this->createMock(RequestHandlerInterface::class);
         $handler->expects($this->once())->method('handle')->willReturnCallback(
-            static function () use ($inertia, &$evaluations): ResponseInterface {
-                return $inertia->render('Dashboard', [
+            static function () use ($inertia, &$evaluations, &$resolvedPaths, &$renderedPage): ResponseInterface {
+                $response = $inertia->render('Dashboard', [
                     'name' => static function () use (&$evaluations): string {
                         ++$evaluations;
                         return 'Jonathan';
                     },
                     'stats' => $inertia->defer(static fn(): never => throw new RuntimeException('Must not resolve')),
                 ]);
+
+                self::assertSame(0, $evaluations);
+                self::assertSame([], $resolvedPaths);
+                self::assertNull($renderedPage);
+
+                return $response;
             },
         );
 
@@ -124,14 +132,13 @@ final class RequestRecorderTest extends TestCase
 
         $this->assertInstanceOf(ResponseInterface::class, $response);
         $this->assertSame([['locale'], ['theme'], ['title'], ['errors']], $sharedKeys);
-        $this->assertSame(0, $evaluations);
-        $this->assertSame([], $resolvedPaths);
-        $this->assertNull($renderedPage);
+        $this->assertSame(1, $evaluations);
+        $this->assertSame(['locale', 'theme', 'title', 'errors', 'name'], $resolvedPaths);
+        $this->assertNotNull($renderedPage);
 
         $page = $response->getPageData();
 
         $this->assertSame(1, $evaluations);
-        $this->assertSame(['locale', 'theme', 'title', 'errors', 'name'], $resolvedPaths);
         $this->assertSame('Jonathan', $page['props']['name']);
         $this->assertArrayNotHasKey('stats', $page['props']);
         $this->assertSame(['default' => ['stats']], $page['deferredProps']);
