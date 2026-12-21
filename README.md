@@ -213,6 +213,12 @@ To use the full Inertia request / response flow correctly, register the package 
 
 Framework-specific wiring may differ, so see the integration examples for concrete setups.
 
+For long-running applications, a framework adapter can extend `Inertia` and
+override the protected `getRequest()` method to obtain the current request
+from its own request provider. By default, the method returns the request
+passed to the constructor. The integration remains responsible for the
+lifetime and reset of request-specific service state between requests.
+
 ## Framework integrations
 
 See the [`docs`](docs) directory for complete integration examples.

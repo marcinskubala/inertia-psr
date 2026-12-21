@@ -42,6 +42,7 @@ use MaskuLabs\InertiaPsr\Ssr\Middleware as SsrMiddleware;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
 use MaskuLabs\InertiaPsr\Tests\Flash\ArrayFlash;
+use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
@@ -334,6 +335,85 @@ final class InertiaTest extends TestCase
         $inertia->resolveUrlUsing(static fn(): string => '/resolved-url');
 
         $this->assertSame($response, $inertia->render('Dashboard'));
+    }
+
+    public function test_overridden_request_is_used_by_request_dependent_operations(): void
+    {
+        $firstRequest = new ServerRequest(
+            method: 'GET',
+            uri: 'https://first.example.com/first',
+            headers: ['Referer' => 'https://first.example.com/previous'],
+        );
+        $secondRequest = new ServerRequest(
+            method: 'GET',
+            uri: 'https://second.example.com/second?page=2',
+            headers: [
+                Header::Inertia->value => 'true',
+                'Referer' => 'https://second.example.com/previous',
+            ],
+        );
+
+        $calls = [];
+        $response = $this->createStub(ResponseInterface::class);
+        $responseFactory = $this->createMock(ResponseFactoryInterface::class);
+        $responseFactory->expects($this->exactly(3))
+            ->method('createResponse')
+            ->willReturnCallback(static function (
+                ServerRequestInterface $request,
+                Page $page,
+            ) use (&$calls, $response): ResponseInterface {
+                $calls[] = [$request, $page->url];
+                return $response;
+            });
+
+        $broadcastResolver = $this->createMock(BroadcastPropsResolverInterface::class);
+        $broadcastResolver->expects($this->once())
+            ->method('resolveBroadcastProps')
+            ->with($secondRequest, ['status' => 'paid'])
+            ->willReturn(['status' => 'resolved']);
+
+        $inertia = new class(
+            request: $firstRequest,
+            psrResponseFactory: new PsrResponseFactory(),
+            responseFactory: $responseFactory,
+            session: $this->createStub(SessionInterface::class),
+            callableResolver: new CallableResolver(),
+            flash: new Flash($this->createStub(FlashInterface::class)),
+            broadcastPropsResolver: $broadcastResolver,
+        ) extends Inertia {
+            public ServerRequestInterface $currentRequest;
+
+            #[Override]
+            protected function getRequest(): ServerRequestInterface
+            {
+                return $this->currentRequest;
+            }
+        };
+
+        $inertia->currentRequest = $firstRequest;
+        $inertia->render('Example');
+        $this->assertSame(302, $inertia->location('/next')->getStatusCode());
+        $this->assertSame('https://first.example.com/previous', $inertia->back()->getHeaderLine('Location'));
+
+        $inertia->currentRequest = $secondRequest;
+        $inertia->render('Example');
+        $location = $inertia->location('/next');
+        $this->assertSame(409, $location->getStatusCode());
+        $this->assertSame('/next', $location->getHeaderLine(Header::Location->value));
+        $this->assertSame('https://second.example.com/previous', $inertia->back()->getHeaderLine('Location'));
+        $this->assertSame(
+            ['__inertia' => ['props' => ['status' => 'resolved']]],
+            $inertia->broadcastProps(['status' => 'paid']),
+        );
+
+        $inertia->resolveUrlUsing(static fn(ServerRequestInterface $request): string => '/resolved' . $request->getRequestTarget());
+        $inertia->render('Example');
+
+        $this->assertSame([
+            [$firstRequest, '/first'],
+            [$secondRequest, '/second?page=2'],
+            [$secondRequest, '/resolved/second?page=2'],
+        ], $calls);
     }
 
     public function test_render_uses_unit_enum_component_name(): void

@@ -278,7 +278,7 @@ class Inertia implements InertiaInterface
 
         return [
             '__inertia' => [
-                'props' => $resolver->resolveBroadcastProps($this->request, $props),
+                'props' => $resolver->resolveBroadcastProps($this->getRequest(), $props),
             ],
         ];
     }
@@ -324,7 +324,7 @@ class Inertia implements InertiaInterface
         $this->recorder?->pageRendering($page);
 
         return $this->responseFactory->createResponse(
-            request: $this->request,
+            request: $this->getRequest(),
             page: $page,
             rootView: $this->rootView,
         );
@@ -335,7 +335,7 @@ class Inertia implements InertiaInterface
      */
     public function location(string $url): PsrResponseInterface
     {
-        if ($this->request->hasHeader(Header::Inertia->value)) {
+        if ($this->getRequest()->hasHeader(Header::Inertia->value)) {
             return $this->psrResponseFactory
                 ->createResponse(409)
                 ->withHeader(Header::Location->value, $url);
@@ -359,9 +359,10 @@ class Inertia implements InertiaInterface
      */
     public function back(int $status = 302, array $headers = [], string|false $fallback = false): PsrResponseInterface
     {
-        $requestUri = $this->request->getUri();
-        $url = count($this->request->getHeader('Referer')) === 1
-            ? UrlHelper::resolveLocalUrl($this->request->getHeaderLine('Referer'), $requestUri)
+        $request = $this->getRequest();
+        $requestUri = $request->getUri();
+        $url = count($request->getHeader('Referer')) === 1
+            ? UrlHelper::resolveLocalUrl($request->getHeaderLine('Referer'), $requestUri)
             : null;
 
         if ($url === null && $this->session instanceof PreviousLocationInterface) {
@@ -424,13 +425,24 @@ class Inertia implements InertiaInterface
             ->withHeader('Location', $url);
     }
 
+    /**
+     * Return the current request. Framework adapters may override this method
+     * to obtain the request from their own request provider.
+     */
+    protected function getRequest(): ServerRequestInterface
+    {
+        return $this->request;
+    }
+
     protected function getUrl(): string
     {
+        $request = $this->getRequest();
+
         if ($this->urlResolver === null) {
-            return $this->request->getRequestTarget();
+            return $request->getRequestTarget();
         }
 
-        $url = ($this->urlResolver)($this->request);
+        $url = ($this->urlResolver)($request);
         return (string) $url;
     }
 
