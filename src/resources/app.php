@@ -22,7 +22,7 @@ use Yiisoft\Json\Json;
         <?php echo $ssrResponse->body ?>
     <?php else: ?>
         <script type="application/json" data-page="app">
-            <?php echo Json::encode($page) ?>
+            <?php echo Json::encode($page, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_HEX_TAG) ?>
         </script>
         <div id="app"></div>
     <?php endif ?>

@@ -15,9 +15,10 @@ final class FlashResolverTest extends TestCase
     public function test_resolve_flash_data_returns_empty_array_when_no_flash_data_is_available(): void
     {
         $flashStorage = $this->createMock(FlashInterface::class);
+        $flashStorage->expects($this->never())->method('rememberPulled');
         $flashStorage
             ->expects($this->once())
-            ->method('get')
+            ->method('pull')
             ->with(SessionKey::FlashData->value)
             ->willReturn(null);
 
@@ -29,9 +30,10 @@ final class FlashResolverTest extends TestCase
     public function test_resolve_flash_data_returns_empty_array_when_flash_data_is_not_an_array(): void
     {
         $flashStorage = $this->createMock(FlashInterface::class);
+        $flashStorage->expects($this->never())->method('rememberPulled');
         $flashStorage
             ->expects($this->once())
-            ->method('get')
+            ->method('pull')
             ->with(SessionKey::FlashData->value)
             ->willReturn('invalid');
 
@@ -43,9 +45,14 @@ final class FlashResolverTest extends TestCase
     public function test_resolve_flash_data_returns_flash_key_when_flash_data_exists(): void
     {
         $flashStorage = $this->createMock(FlashInterface::class);
+        $flashStorage->expects($this->once())->method('rememberPulled')
+            ->with(SessionKey::FlashData->value, [
+                'success' => 'Saved successfully',
+                'warning' => 'Check your input',
+            ]);
         $flashStorage
             ->expects($this->once())
-            ->method('get')
+            ->method('pull')
             ->with(SessionKey::FlashData->value)
             ->willReturn([
                 'success' => 'Saved successfully',

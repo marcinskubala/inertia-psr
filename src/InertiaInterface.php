@@ -6,9 +6,14 @@ namespace MaskuLabs\InertiaPsr;
 
 use BackedEnum;
 use Closure;
+use CurlHandle;
+use LogicException;
+use MaskuLabs\InertiaPsr\Broadcasting\BroadcastEventInterface;
+use MaskuLabs\InertiaPsr\Broadcasting\Channel;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\LiveProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
@@ -65,6 +70,13 @@ interface InertiaInterface
     public function resolveUrlUsing(?Closure $urlResolver = null): InertiaInterface;
 
     /**
+     * Set or reset the component transformer. The callback receives the original
+     * component (string or enum) and may return a string, an enum, or null to
+     * retain the original component.
+     */
+    public function transformComponentUsing(?Closure $componentTransformer = null): InertiaInterface;
+
+    /**
      * Clear the browser history on the next visit.
      */
     public function clearHistory(): InertiaInterface;
@@ -80,6 +92,21 @@ interface InertiaInterface
     public function encryptHistory(bool $encrypt = true): InertiaInterface;
 
     /**
+     * Disable server-side rendering, optionally based on a condition.
+     *
+     * @throws LogicException If no compatible SSR gateway is configured.
+     */
+    public function disableSsr(Closure|bool $condition = true): InertiaInterface;
+
+    /**
+     * Customize outgoing SSR requests, or reset the customization with null.
+     *
+     * @param (Closure(CurlHandle): void)|null $callback
+     * @throws LogicException If no compatible SSR gateway is configured.
+     */
+    public function configureSsrRequestUsing(?Closure $callback = null): InertiaInterface;
+
+    /**
      * Create an optional property.
      */
     public function optional(Closure $callback): OptionalProp;
@@ -87,7 +114,7 @@ interface InertiaInterface
     /**
      * Create a deferred property.
      */
-    public function defer(Closure $callback, string $group = 'default'): DeferProp;
+    public function defer(Closure $callback, string $group = 'default', bool $rescue = false): DeferProp;
 
     /**
      * Create a merge property.
@@ -115,6 +142,22 @@ interface InertiaInterface
     public function scroll(mixed $value, ProvidesScrollMetadataInterface|Closure $metadata, string $wrapper = 'data'): ScrollProp;
 
     /**
+     * Create a property that refreshes in response to broadcast events.
+     *
+     * @param string|BroadcastEventInterface|array<int, string|BroadcastEventInterface>|null $on
+     * @param string|Channel|array<int, string|Channel>|null $channel
+     */
+    public function live(mixed $value, string|BroadcastEventInterface|array|null $on = null, string|Channel|array|null $channel = null, ?int $throttle = null): LiveProp;
+
+    /**
+     * Resolve props to include in a broadcast payload.
+     *
+     * @param array<array-key, mixed> $props
+     * @return array{__inertia: array{props: array<array-key, mixed>}}
+     */
+    public function broadcastProps(array $props): array;
+
+    /**
      * Create an once property.
      */
     public function once(Closure $value): OnceProp;
@@ -129,7 +172,7 @@ interface InertiaInterface
      *
      * @param array<array-key, mixed>|ArrayableInterface|ProvidesInertiaPropertiesInterface $props
      */
-    public function render(string $component, array|ArrayableInterface|ProvidesInertiaPropertiesInterface $props = []): ResponseInterface;
+    public function render(BackedEnum|UnitEnum|string $component, array|ArrayableInterface|ProvidesInertiaPropertiesInterface $props = []): ResponseInterface;
 
     /**
      * Create an Inertia location response.
@@ -146,7 +189,8 @@ interface InertiaInterface
     public function flash(BackedEnum|UnitEnum|string|array $key, mixed $value = null): InertiaInterface;
 
     /**
-     * Create a new redirect response to the previous location.
+     * Create a new redirect response to the previous local location.
+     * Only root-relative URLs and absolute URLs on the request origin are accepted.
      *
      * @param  array<string, string>  $headers
      */
@@ -158,6 +202,23 @@ interface InertiaInterface
      * @return array<string, mixed>
      */
     public function getFlashed(): array;
+
+    /**
+     * Retrieve and remove the flashed data from the session.
+     * @return array<string, mixed>
+     */
+    public function pullFlashed(): array;
+
+    /**
+     * Remove the given keys from the flashed data.
+     * @param BackedEnum|UnitEnum|string|array<int, BackedEnum|UnitEnum|string> $keys
+     */
+    public function forgetFlashed(BackedEnum|UnitEnum|string|array $keys): InertiaInterface;
+
+    /**
+     * Restore flash data consumed by page resolution when the page is discarded.
+     */
+    public function reflashPulled(): void;
 
     /**
      * Redirect request inside inertia scope (internal 303 response for inertia)

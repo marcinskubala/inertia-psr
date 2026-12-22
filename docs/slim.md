@@ -83,9 +83,38 @@ use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 
 final class NativeFlash implements FlashInterface
 {
+    /**
+     * @var array<string, array<string, mixed>>
+     */
+    private array $pulled = [];
+
     public function get(string $key): mixed
     {
         return $_SESSION['_flash'][$key] ?? null;
+    }
+
+    public function pull(string $key): mixed
+    {
+        $value = $this->get($key);
+        unset($_SESSION['_flash'][$key]);
+
+        return $value;
+    }
+
+    public function rememberPulled(string $key, array $data): void
+    {
+        $this->pulled[$key] = [
+            ...($this->pulled[$key] ?? []),
+            ...$data,
+        ];
+    }
+
+    public function pullRemembered(string $key): array
+    {
+        $data = $this->pulled[$key] ?? [];
+        unset($this->pulled[$key]);
+
+        return $data;
     }
 
     public function set(string $key, mixed $value = true): void
@@ -93,9 +122,21 @@ final class NativeFlash implements FlashInterface
         $_SESSION['_flash'][$key] = $value;
     }
 
+    public function replace(string $key, mixed $value): void
+    {
+        if (array_key_exists($key, $_SESSION['_flash'] ?? [])) {
+            $_SESSION['_flash'][$key] = $value;
+        }
+    }
+
     public function reflash(): void
     {
         $_SESSION['_flash'] = $_SESSION['_flash'] ?? [];
+    }
+
+    public function reset(): void
+    {
+        $this->pulled = [];
     }
 }
 ```
@@ -218,6 +259,19 @@ return [
 ```
 > `version('dev')` is fine for local setup examples. In production, replace it with a real asset version or build hash.
 
+To report exceptions rescued by deferred props through your application's error reporting, configure the optional `exceptionReporter` argument of `PropsResolver` (a `Closure(Throwable): void`). By default, rescued exceptions are written to the PHP error log. For example, if you have a PSR-3 logger registered in your container, pass:
+
+```php
+exceptionReporter: static function (\Throwable $exception) use ($container): void {
+    $container->get(\Psr\Log\LoggerInterface::class)->error(
+        $exception->getMessage(),
+        ['exception' => $exception],
+    );
+},
+```
+
+This is only needed to customize exception reporting; `defer(..., rescue: true)` works without additional configuration.
+
 ## 5. Bootstrap Slim with PHP-DI
 
 Create `public/index.php`:
@@ -228,6 +282,7 @@ declare(strict_types=1);
 
 use DI\Bridge\Slim\Bridge;
 use DI\ContainerBuilder;
+use MaskuLabs\InertiaPsr\Middleware\EnsureGetOnRedirect;
 use MaskuLabs\InertiaPsr\Middleware\Middleware as InertiaMiddleware;
 use Slim\Factory\AppFactory;
 
@@ -245,11 +300,22 @@ $app = Bridge::create($container);
 
 $app->addBodyParsingMiddleware();
 $app->add(InertiaMiddleware::class);
+$app->add(EnsureGetOnRedirect::class);
 
 (require __DIR__ . '/../routes/web.php')($app);
 
 $app->run();
 ```
+Register `EnsureGetOnRedirect` globally, outside middleware that may short-circuit the request with a redirect (such as authentication or rate limiting). Slim executes middleware in reverse registration order. This middleware does not require session access.
+
+Custom flash adapters must implement `FlashInterface::pull()` to retrieve and immediately remove a message, so flash data is consumed when an Inertia page is resolved. They must also implement `replace()` to update an existing message without extending its lifetime. This is used by `Inertia::forgetFlashed()`.
+
+The `rememberPulled()` and `pullRemembered()` methods keep consumed page flash data in request-local adapter state so it can be restored if the page is discarded.
+
+Use the same `FlashInterface` adapter instance for Inertia, middleware and the page/flash resolvers within a request.
+
+The core `Flash` service is stateless. The integration owns the lifetime of the flash adapter: use a fresh adapter for every request, or reset its request-local bookkeeping after the previous response has finished resolving and before the next request (for example, in a RoadRunner worker). The example adapter provides `reset()` for this purpose; it does not modify session flash data. This method is not part of `FlashInterface`. Concurrent requests must use distinct instances.
+
 ## 6. Create the root Inertia template
 
 Create `templates/app.php`:
@@ -271,7 +337,7 @@ declare(strict_types=1);
 </head>
 <body>
     <script type="application/json" data-page="app">
-        <?php echo json_encode($page, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>
+        <?php echo json_encode($page, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG); ?>
     </script>
 
     <div id="app"></div>
@@ -279,6 +345,8 @@ declare(strict_types=1);
 </html>
 ```
 This template is returned for the initial full-page visit. Your frontend app then boots from the embedded page payload and the mounted app element.
+
+Keep `JSON_HEX_TAG` when embedding the page JSON in a custom HTML template so that prop values containing HTML markup cannot interfere with the script element.
 
 ## 7. Add a Slim action
 

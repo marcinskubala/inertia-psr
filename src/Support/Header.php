@@ -9,6 +9,7 @@ enum Header: string
     case Inertia = 'X-Inertia';
     case ErrorBag = 'X-Inertia-Error-Bag';
     case Location = 'X-Inertia-Location';
+    case Redirect = 'X-Inertia-Redirect';
     case Version = 'X-Inertia-Version';
     case PartialComponent = 'X-Inertia-Partial-Component';
     case PartialOnly = 'X-Inertia-Partial-Data';

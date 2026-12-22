@@ -18,6 +18,16 @@ final readonly class RequestHelper
     }
 
     /**
+     * Determine if the request is a prefetch request.
+     */
+    public static function isPrefetch(ServerRequestInterface $request): bool
+    {
+        return strcasecmp($request->getHeaderLine('X-Moz'), 'prefetch') === 0
+            || strcasecmp($request->getHeaderLine('Purpose'), 'prefetch') === 0
+            || strcasecmp($request->getHeaderLine('Sec-Purpose'), 'prefetch') === 0;
+    }
+
+    /**
      * Determine if the request is a partial request.
      */
     public static function isPartial(ServerRequestInterface $request, string $component): bool

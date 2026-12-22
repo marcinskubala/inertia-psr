@@ -195,6 +195,58 @@ final class ResponseTest extends TestCase
         $this->assertSame($secondPageData, $newResponse->getPageData());
     }
 
+    public function test_preserve_big_integers_returns_new_response_and_keeps_setting_when_adding_props(): void
+    {
+        $response = $this->createResponse();
+        $enabled = $response->preserveBigIntegers();
+        $withProps = $enabled->with('id', 900719925474099987);
+        $disabled = $withProps->preserveBigIntegers(false);
+
+        $this->assertNotSame($response, $enabled);
+        $this->assertFalse($response->getPage()->preserveBigIntegers);
+        $this->assertTrue($enabled->getPage()->preserveBigIntegers);
+        $this->assertTrue($withProps->getPage()->preserveBigIntegers);
+        $this->assertFalse($disabled->getPage()->preserveBigIntegers);
+        $this->assertSame(900719925474099987, $disabled->getPage()->props['id']);
+    }
+
+    public function test_preserve_big_integers_invalidates_cached_page_and_stream(): void
+    {
+        $page = $this->createPage();
+        $plainData = ['props' => ['id' => 900719925474099987]];
+        $encodedData = [
+            'props' => ['id' => ['$bigint' => '900719925474099987']],
+            'preserveBigIntegers' => true,
+        ];
+
+        $pageResolver = $this->createMock(PageResolverInterface::class);
+        $pageResolver
+            ->expects($this->exactly(2))
+            ->method('resolve')
+            ->willReturnCallback(static fn(ServerRequest $request, Page $page): array => $page->preserveBigIntegers
+                ? $encodedData
+                : $plainData);
+
+        $firstStream = $this->createStub(StreamInterface::class);
+        $secondStream = $this->createStub(StreamInterface::class);
+        $streamFactory = $this->createMock(StreamFactoryInterface::class);
+        $streamFactory
+            ->expects($this->exactly(2))
+            ->method('createStream')
+            ->willReturnOnConsecutiveCalls($firstStream, $secondStream);
+
+        $response = $this->createResponse($streamFactory, $pageResolver, page: $page);
+        $this->assertSame($plainData, $response->getPageData());
+        $this->assertSame($firstStream, $response->getBody());
+
+        $enabled = $response->preserveBigIntegers();
+
+        $this->assertSame($encodedData, $enabled->getPageData());
+        $this->assertSame($secondStream, $enabled->getBody());
+        $this->assertSame($plainData, $response->getPageData());
+        $this->assertSame($firstStream, $response->getBody());
+    }
+
     public function test_with_merges_array_props_into_page(): void
     {
         $response = $this->createResponse();

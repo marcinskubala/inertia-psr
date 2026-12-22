@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Tests\Service;
 
+use Closure;
+use DateTimeImmutable;
 use HttpSoft\Message\ServerRequest;
+use JsonSerializable;
+use MaskuLabs\InertiaPsr\Property\PropertyContext;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
+use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertyInterface;
 use MaskuLabs\InertiaPsr\Property\RenderContext;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\LiveProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
@@ -19,6 +25,8 @@ use MaskuLabs\InertiaPsr\Service\CustomPropResolver\CustomPropResolver;
 use MaskuLabs\InertiaPsr\Service\PropsResolver\PropsResolver;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
+use Throwable;
 
 final class PropsResolverTest extends TestCase
 {
@@ -40,6 +48,84 @@ final class PropsResolverTest extends TestCase
         ]);
 
         $this->assertSame('Jonathan', $page['props']['auth']['user']);
+    }
+
+    public function test_nested_props_in_json_serializable_objects_are_resolved(): void
+    {
+        $dto = new class implements JsonSerializable {
+            public function jsonSerialize(): array
+            {
+                return ['profile' => ['name' => static fn(): string => 'Jonathan']];
+            }
+        };
+
+        $page = $this->makePage(new ServerRequest(), ['dto' => $dto]);
+
+        $this->assertSame(['profile' => ['name' => 'Jonathan']], $page['props']['dto']);
+    }
+
+    public function test_json_serializable_props_include_deferred_metadata_and_resolve_on_partial_requests(): void
+    {
+        $dto = new class implements JsonSerializable {
+            public function jsonSerialize(): array
+            {
+                return [
+                    'name' => 'Jonathan',
+                    'stats' => new DeferProp(new CallableResolver(), static fn(): array => ['visits' => 10]),
+                    'filters' => new OptionalProp(new CallableResolver(), static fn(): array => ['active']),
+                ];
+            }
+        };
+
+        $page = $this->makePage(new ServerRequest(), ['dto' => $dto]);
+
+        $this->assertSame(['name' => 'Jonathan'], $page['props']['dto']);
+        $this->assertSame(['default' => ['dto.stats']], $page['deferredProps']);
+
+        $page = $this->makePage($this->makePartialRequest('dto.stats'), ['dto' => $dto]);
+
+        $this->assertSame(['visits' => 10], $page['props']['dto']['stats']);
+    }
+
+    public function test_json_serializable_object_returned_by_closure_is_resolved(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'dto' => static fn(): JsonSerializable => new class implements JsonSerializable {
+                public function jsonSerialize(): string
+                {
+                    return 'serialized-value';
+                }
+            },
+        ]);
+
+        $this->assertSame('serialized-value', $page['props']['dto']);
+    }
+
+    public function test_deferred_prop_can_rescue_json_serialization_failure(): void
+    {
+        $exception = new RuntimeException('Failed to serialize stats');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('stats'), [
+            'stats' => new DeferProp(
+                new CallableResolver(),
+                static fn(): JsonSerializable => new readonly class ($exception) implements JsonSerializable {
+                    public function __construct(private RuntimeException $exception) {}
+
+                    public function jsonSerialize(): never
+                    {
+                        throw $this->exception;
+                    }
+                },
+                rescue: true,
+            ),
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertArrayNotHasKey('stats', $page['props']);
+        $this->assertSame(['stats'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
     }
 
     public function test_nested_provides_inertia_properties_is_resolved(): void
@@ -175,6 +261,143 @@ final class PropsResolverTest extends TestCase
         $this->assertSame('Jonathan', $page['props']['auth']['user']);
         $this->assertArrayNotHasKey('notifications', $page['props']['auth']);
         $this->assertFalse($resolved, 'DeferProp closure should not be resolved on initial load');
+    }
+
+    public function test_rescuable_defer_prop_is_not_resolved_on_initial_load(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'notifications' => new DeferProp(
+                new CallableResolver(),
+                static fn(): never => throw new RuntimeException('Unexpected resolution'),
+                rescue: true,
+            ),
+        ], exceptionReporter: fn(Throwable $exception) => $this->fail($exception->getMessage()));
+
+        $this->assertArrayNotHasKey('notifications', $page['props']);
+        $this->assertArrayNotHasKey('rescuedProps', $page);
+        $this->assertSame(['default' => ['notifications']], $page['deferredProps']);
+    }
+
+    public function test_rescued_defer_prop_is_omitted_and_reported_on_partial_request(): void
+    {
+        $exception = new RuntimeException('Failed to load notifications');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('auth.notifications,auth.permissions,auth.message'), [
+            'auth' => [
+                'notifications' => new DeferProp(
+                    new CallableResolver(),
+                    static fn(): never => throw $exception,
+                    rescue: true,
+                )->merge()->once(),
+                'permissions' => new DeferProp(new CallableResolver(), static fn(): array => ['admin'], rescue: true),
+                'message' => new DeferProp(new CallableResolver(), static fn(): null => null, rescue: true),
+            ],
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertSame(['permissions' => ['admin'], 'message' => null], $page['props']['auth']);
+        $this->assertSame(['auth.notifications'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
+        $this->assertArrayNotHasKey('mergeProps', $page);
+        $this->assertArrayNotHasKey('onceProps', $page);
+    }
+
+    public function test_rescued_defer_prop_is_omitted_when_property_provider_throws(): void
+    {
+        $exception = new RuntimeException('Failed to resolve stats');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('stats'), [
+            'stats' => new DeferProp(
+                new CallableResolver(),
+                static fn(): ProvidesInertiaPropertyInterface => new readonly class ($exception) implements ProvidesInertiaPropertyInterface {
+                    public function __construct(private RuntimeException $exception) {}
+
+                    public function toInertiaProperty(PropertyContext $prop): mixed
+                    {
+                        throw $this->exception;
+                    }
+                },
+                rescue: true,
+            ),
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertArrayNotHasKey('stats', $page['props']);
+        $this->assertSame(['stats'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
+    }
+
+    public function test_defer_prop_without_rescue_rethrows_exception(): void
+    {
+        $exception = new RuntimeException('Failed to load notifications');
+
+        $this->expectExceptionObject($exception);
+
+        $this->makePage($this->makePartialRequest('notifications'), [
+            'notifications' => new DeferProp(
+                new CallableResolver(),
+                static fn(): never => throw $exception,
+            ),
+        ], exceptionReporter: fn(Throwable $exception) => $this->fail('Non-rescued exception must propagate'));
+    }
+
+    public function test_rescued_defer_prop_returned_by_closure_is_also_omitted(): void
+    {
+        $exception = new RuntimeException('Failed to load notifications');
+        $reported = [];
+
+        $page = $this->makePage($this->makePartialRequest('notifications'), [
+            'notifications' => static fn(): DeferProp => new DeferProp(
+                new CallableResolver(),
+                static fn(): never => throw $exception,
+                rescue: true,
+            ),
+        ], exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        });
+
+        $this->assertArrayNotHasKey('notifications', $page['props']);
+        $this->assertSame(['notifications'], $page['rescuedProps']);
+        $this->assertSame([$exception], $reported);
+    }
+
+    public function test_rescued_props_are_reset_between_resolutions(): void
+    {
+        $callableResolver = new CallableResolver();
+        $reported = [];
+        $propsResolver = new PropsResolver(
+            $callableResolver,
+            new CustomPropResolver($callableResolver),
+            exceptionReporter: static function (Throwable $exception) use (&$reported): void {
+                $reported[] = $exception;
+            },
+        );
+
+        $request = $this->makePartialRequest('notifications');
+        $exception = new RuntimeException('Failed to load notifications');
+
+        [$failedProps, $failedMetadata] = $propsResolver->resolve($request, 'TestComponent', [], [
+            'notifications' => new DeferProp(
+                $callableResolver,
+                static fn(): never => throw $exception,
+                rescue: true,
+            ),
+        ]);
+
+        $this->assertSame([], $failedProps);
+        $this->assertSame(['notifications'], $failedMetadata['rescuedProps']);
+
+        [$props, $metadata] = $propsResolver->resolve($request, 'TestComponent', [], [
+            'notifications' => new DeferProp($callableResolver, static fn(): array => ['message'], rescue: true),
+        ]);
+
+        $this->assertSame(['notifications' => ['message']], $props);
+        $this->assertArrayNotHasKey('rescuedProps', $metadata);
+        $this->assertSame([$exception], $reported);
     }
 
     public function test_excluded_props_are_not_resolved_on_initial_load(): void
@@ -1005,17 +1228,173 @@ final class PropsResolverTest extends TestCase
         $this->assertSame(['admin'], $page['props']['auth']['roles']);
     }
 
+    public function test_arrays_matching_callable_syntax_are_not_invoked(): void
+    {
+        $value = [DateTimeImmutable::class, 'getLastErrors'];
+
+        $this->assertIsCallable($value);
+
+        $page = $this->makePage(new ServerRequest(), [
+            'config' => [
+                'fields' => $value,
+            ],
+        ]);
+
+        $this->assertSame($value, $page['props']['config']['fields']);
+    }
+
+    public function test_live_prop_resolves_and_adds_metadata_for_nested_paths(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'orders.status' => new LiveProp(new CallableResolver(), 'paid', 'Updated', 'orders', 250),
+            'plain' => 'value',
+        ]);
+
+        $this->assertSame(['plain' => 'value', 'orders' => ['status' => 'paid']], $page['props']);
+        $this->assertSame([
+            'orders.status' => [
+                'listeners' => [['channel' => ['name' => 'orders', 'type' => 'public'], 'events' => ['Updated']]],
+                'throttle' => 250,
+            ],
+        ], $page['liveProps']);
+    }
+
+    public function test_live_listeners_are_present_even_when_deferred_optional_or_once_props_are_omitted(): void
+    {
+        $callableResolver = new CallableResolver();
+        $callback = static function (): never {
+            throw new RuntimeException('An omitted prop must not be resolved.');
+        };
+        $request = new ServerRequest()
+            ->withHeader('X-Inertia', 'true')
+            ->withHeader('X-Inertia-Except-Once-Props', 'once');
+
+        $page = $this->makePage($request, [
+            'deferred' => new DeferProp($callableResolver, $callback)->live('Updated', 'orders'),
+            'optional' => new OptionalProp($callableResolver, $callback)->live('Updated', 'orders'),
+            'once' => new OnceProp($callableResolver, $callback)->live('Updated', 'orders'),
+        ]);
+
+        $metadata = [
+            'listeners' => [['channel' => ['name' => 'orders', 'type' => 'public'], 'events' => ['Updated']]],
+        ];
+        $this->assertSame([], $page['props']);
+        $this->assertSame(['deferred' => $metadata, 'optional' => $metadata, 'once' => $metadata], $page['liveProps']);
+        $this->assertSame(['default' => ['deferred']], $page['deferredProps']);
+        $this->assertArrayHasKey('once', $page['onceProps']);
+    }
+
+    public function test_partial_reload_updates_selected_listeners_and_always_props(): void
+    {
+        $callableResolver = new CallableResolver();
+        $page = $this->makePage($this->makePartialRequest('selected'), [
+            'selected' => new LiveProp($callableResolver, 1, 'SelectedChanged', 'example'),
+            'ignored' => new LiveProp($callableResolver, 2, 'IgnoredChanged', 'example'),
+            'always' => new AlwaysProp($callableResolver, 3)->live('AlwaysChanged', 'example'),
+        ]);
+
+        $this->assertSame(['selected' => 1, 'always' => 3], $page['props']);
+        $this->assertSame(['selected', 'always'], array_keys($page['liveProps']));
+        $this->assertSame(['SelectedChanged'], $page['liveProps']['selected']['listeners'][0]['events']);
+        $this->assertSame(['AlwaysChanged'], $page['liveProps']['always']['listeners'][0]['events']);
+    }
+
+    public function test_children_of_resolved_parent_refresh_listeners_outside_partial_filters(): void
+    {
+        $page = $this->makePage($this->makePartialRequest('profile.name'), [
+            'profile' => static fn(): array => [
+                'name' => 'Jonathan',
+                'status' => new LiveProp(new CallableResolver(), 'online', 'Updated', 'profile'),
+            ],
+        ]);
+
+        $this->assertSame(['profile' => ['name' => 'Jonathan', 'status' => 'online']], $page['props']);
+        $this->assertArrayHasKey('profile.status', $page['liveProps']);
+    }
+
+    public function test_live_prop_returned_by_closure_is_unwrapped(): void
+    {
+        $page = $this->makePage(new ServerRequest(), [
+            'status' => static fn(): LiveProp => new LiveProp(new CallableResolver(), 'paid', 'Updated', 'orders'),
+        ]);
+
+        $this->assertSame('paid', $page['props']['status']);
+        $this->assertArrayHasKey('status', $page['liveProps']);
+    }
+
+    public function test_live_metadata_does_not_leak_between_resolutions(): void
+    {
+        $callableResolver = new CallableResolver();
+        $resolver = new PropsResolver($callableResolver, new CustomPropResolver($callableResolver));
+        [, $metadata] = $resolver->resolve(new ServerRequest(), 'First', [], [
+            'status' => new LiveProp($callableResolver, 'paid', 'Updated', 'orders'),
+        ]);
+        $this->assertArrayHasKey('liveProps', $metadata);
+
+        [, $metadata] = $resolver->resolve(new ServerRequest(), 'Second', [], ['status' => 'paid']);
+        $this->assertArrayNotHasKey('liveProps', $metadata);
+    }
+
+    public function test_all_prop_metadata_is_reset_between_resolutions(): void
+    {
+        $callableResolver = new CallableResolver();
+        $resolver = new PropsResolver($callableResolver, new CustomPropResolver($callableResolver));
+
+        [, $metadata] = $resolver->resolve(new ServerRequest(), 'First', ['auth' => ['user' => 'Ada']], [
+            'deferred' => new DeferProp($callableResolver, static fn(): string => 'later'),
+            'append' => new MergeProp($callableResolver, [['id' => 1]])->matchOn('id'),
+            'prepend' => new MergeProp($callableResolver, [1])->prepend(),
+            'deep' => new MergeProp($callableResolver, ['nested' => [1]])->deepMerge(),
+            'scroll' => new ScrollProp($callableResolver, ['data' => [['id' => 1]]], $this->makeScrollMetadata()),
+            'once' => new OnceProp($callableResolver, static fn(): string => 'once'),
+            'live' => new LiveProp($callableResolver, 'paid', 'Updated', 'orders'),
+        ]);
+
+        foreach ([
+            'sharedProps',
+            'mergeProps',
+            'prependProps',
+            'deepMergeProps',
+            'matchPropsOn',
+            'deferredProps',
+            'scrollProps',
+            'onceProps',
+            'liveProps',
+        ] as $key) {
+            $this->assertArrayHasKey($key, $metadata);
+        }
+
+        [$props, $metadata] = $resolver->resolve(new ServerRequest(), 'Second', [], ['plain' => 'value']);
+
+        $this->assertSame(['plain' => 'value'], $props);
+        $this->assertSame([], $metadata);
+    }
+
+    public function test_resolves_indexed_props_at_the_root(): void
+    {
+        $callableResolver = new CallableResolver();
+        $resolver = new PropsResolver($callableResolver, new CustomPropResolver($callableResolver));
+
+        [$props, $metadata] = $resolver->resolve(new ServerRequest(), 'Page', [], [
+            new AlwaysProp($callableResolver, 'value'),
+        ]);
+
+        $this->assertSame(['value'], $props);
+        $this->assertSame([], $metadata);
+    }
+
     /**
      * Resolve the given props through the Inertia response and return the page data.
      *
      * @param  array<string, mixed>  $props
      * @return array<string, mixed>
      */
-    protected function makePage(ServerRequestInterface $request, array $props): array
+    protected function makePage(ServerRequestInterface $request, array $props, ?Closure $exceptionReporter = null): array
     {
         $propsResolver = new PropsResolver(
             new CallableResolver(),
             new CustomPropResolver(new CallableResolver()),
+            exceptionReporter: $exceptionReporter,
         );
 
         [$resolvedProps, $resolvedMetadata] = $propsResolver->resolve($request, 'TestComponent', [], $props);

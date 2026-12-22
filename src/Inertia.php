@@ -6,10 +6,17 @@ namespace MaskuLabs\InertiaPsr;
 
 use BackedEnum;
 use Closure;
+use InvalidArgumentException;
+use LogicException;
+use MaskuLabs\InertiaPsr\Broadcasting\BroadcastEventInterface;
+use MaskuLabs\InertiaPsr\Broadcasting\Channel;
+use MaskuLabs\InertiaPsr\DevTools\RequestRecorderInterface;
 use MaskuLabs\InertiaPsr\Flash\Flash;
+use MaskuLabs\InertiaPsr\Helper\UrlHelper;
 use MaskuLabs\InertiaPsr\Property\ProvidesInertiaPropertiesInterface;
 use MaskuLabs\InertiaPsr\Props\AlwaysProp;
 use MaskuLabs\InertiaPsr\Props\DeferProp;
+use MaskuLabs\InertiaPsr\Props\LiveProp;
 use MaskuLabs\InertiaPsr\Props\MergeProp;
 use MaskuLabs\InertiaPsr\Props\OnceProp;
 use MaskuLabs\InertiaPsr\Props\OptionalProp;
@@ -18,8 +25,15 @@ use MaskuLabs\InertiaPsr\Props\ScrollProp\ScrollProp;
 use MaskuLabs\InertiaPsr\Response\ResponseFactoryInterface;
 use MaskuLabs\InertiaPsr\Response\ResponseInterface;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
+use MaskuLabs\InertiaPsr\Service\CustomPropResolver\CustomPropResolver;
 use MaskuLabs\InertiaPsr\Service\PageResolver\Page;
+use MaskuLabs\InertiaPsr\Service\PropsResolver\BroadcastPropsResolverInterface;
+use MaskuLabs\InertiaPsr\Service\PropsResolver\PropsResolver;
+use MaskuLabs\InertiaPsr\Session\PreviousLocationInterface;
 use MaskuLabs\InertiaPsr\Session\SessionInterface;
+use MaskuLabs\InertiaPsr\Ssr\ConfiguresSsrRequestsInterface;
+use MaskuLabs\InertiaPsr\Ssr\DisablesSsrInterface;
+use MaskuLabs\InertiaPsr\Ssr\GatewayInterface;
 use MaskuLabs\InertiaPsr\Support\Header;
 use MaskuLabs\InertiaPsr\Support\SessionKey;
 use Psr\Http\Message\ResponseFactoryInterface as PsrResponseFactoryInterface;
@@ -30,6 +44,8 @@ use Yiisoft\Arrays\ArrayableInterface;
 use Yiisoft\Arrays\ArrayHelper;
 
 use function is_array;
+use function is_string;
+use function count;
 
 /** @psalm-suppress ClassMustBeFinal */
 class Inertia implements InertiaInterface
@@ -39,6 +55,7 @@ class Inertia implements InertiaInterface
     protected Closure|string|null $version = null;
     protected bool $encryptHistory = false;
     protected ?Closure $urlResolver = null;
+    protected ?Closure $componentTransformer = null;
 
     public function __construct(
         protected ServerRequestInterface $request,
@@ -47,6 +64,10 @@ class Inertia implements InertiaInterface
         protected SessionInterface $session,
         protected CallableResolverInterface $callableResolver,
         protected Flash $flash,
+        protected ?GatewayInterface $gateway = null,
+        protected ?RequestRecorderInterface $recorder = null,
+        protected bool $preserveBigIntegers = false,
+        protected ?BroadcastPropsResolverInterface $broadcastPropsResolver = null,
     ) {}
 
     /**
@@ -65,12 +86,16 @@ class Inertia implements InertiaInterface
     {
         if (is_array($key)) {
             $this->sharedProps = array_merge($this->sharedProps, $key);
+            $this->recorder?->propsShared(array_keys($key));
         } elseif ($key instanceof ArrayableInterface) {
-            $this->sharedProps = array_merge($this->sharedProps, $key->toArray());
+            $resolved = $key->toArray();
+            $this->sharedProps = array_merge($this->sharedProps, $resolved);
+            $this->recorder?->propsShared(array_keys($resolved));
         } elseif ($key instanceof ProvidesInertiaPropertiesInterface) {
             $this->sharedProps = array_merge($this->sharedProps, [$key]);
         } else {
             ArrayHelper::setValueByPath($this->sharedProps, $key, $value);
+            $this->recorder?->propsShared([$key]);
         }
         return $this;
     }
@@ -127,6 +152,15 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
+    public function transformComponentUsing(?Closure $componentTransformer = null): InertiaInterface
+    {
+        $this->componentTransformer = $componentTransformer;
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function clearHistory(): InertiaInterface
     {
         $this->session->set(SessionKey::ClearHistory->value, true);
@@ -152,20 +186,30 @@ class Inertia implements InertiaInterface
     }
 
     /**
-     * Exclude the given paths from server-side rendering.
-     *
-     * @param  array<int, string>|string  $paths
+     * @inheritDoc
      */
-    //    public function withoutSsr(array|string $paths): void
-    //    {
-    //        $gateway = app(Gateway::class);
-    //
-    //        if (! $gateway instanceof ExcludesSsrPaths) {
-    //            throw new LogicException('The configured SSR gateway does not support excluding paths from server-side rendering.');
-    //        }
-    //
-    //        $gateway->except($paths);
-    //    }
+    public function disableSsr(Closure|bool $condition = true): InertiaInterface
+    {
+        if (!$this->gateway instanceof DisablesSsrInterface) {
+            throw new LogicException('The configured SSR gateway does not support disabling server-side rendering conditionally.');
+        }
+
+        $this->gateway->disable($condition);
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function configureSsrRequestUsing(?Closure $callback = null): InertiaInterface
+    {
+        if (!$this->gateway instanceof ConfiguresSsrRequestsInterface) {
+            throw new LogicException('The configured SSR gateway does not support configuring SSR requests.');
+        }
+
+        $this->gateway->configureRequestUsing($callback);
+        return $this;
+    }
 
     /**
      * @inheritDoc
@@ -178,9 +222,9 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
-    public function defer(Closure $callback, string $group = 'default'): DeferProp
+    public function defer(Closure $callback, string $group = 'default', bool $rescue = false): DeferProp
     {
-        return new DeferProp($this->callableResolver, $callback, $group);
+        return new DeferProp($this->callableResolver, $callback, $group, $rescue);
     }
 
     /**
@@ -218,6 +262,31 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
+    public function live(mixed $value, string|BroadcastEventInterface|array|null $on = null, string|Channel|array|null $channel = null, ?int $throttle = null): LiveProp
+    {
+        return new LiveProp($this->callableResolver, $value, $on, $channel, $throttle);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function broadcastProps(array $props): array
+    {
+        $resolver = $this->broadcastPropsResolver ?? new PropsResolver(
+            $this->callableResolver,
+            new CustomPropResolver($this->callableResolver),
+        );
+
+        return [
+            '__inertia' => [
+                'props' => $resolver->resolveBroadcastProps($this->getRequest(), $props),
+            ],
+        ];
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function once(Closure $value): OnceProp
     {
         return new OnceProp($this->callableResolver, $value);
@@ -238,6 +307,7 @@ class Inertia implements InertiaInterface
      */
     public function render(BackedEnum|UnitEnum|string $component, ProvidesInertiaPropertiesInterface|ArrayableInterface|array $props = []): ResponseInterface
     {
+        $component = $this->transformComponent($component);
         $component = $this->componentToString($component);
         $props = $this->propsToArray($props);
 
@@ -249,9 +319,13 @@ class Inertia implements InertiaInterface
             version: $this->getVersion(),
             clearHistory: (bool) $this->session->pull(SessionKey::ClearHistory->value, false),
             encryptHistory: $this->encryptHistory,
+            preserveFragment: (bool) $this->session->pull(SessionKey::PreserveFragment->value, false),
+            preserveBigIntegers: $this->preserveBigIntegers,
         );
+        $this->recorder?->pageRendering($page);
+
         return $this->responseFactory->createResponse(
-            request: $this->request,
+            request: $this->getRequest(),
             page: $page,
             rootView: $this->rootView,
         );
@@ -262,7 +336,7 @@ class Inertia implements InertiaInterface
      */
     public function location(string $url): PsrResponseInterface
     {
-        if ($this->request->hasHeader(Header::Inertia->value)) {
+        if ($this->getRequest()->hasHeader(Header::Inertia->value)) {
             return $this->psrResponseFactory
                 ->createResponse(409)
                 ->withHeader(Header::Location->value, $url);
@@ -286,19 +360,27 @@ class Inertia implements InertiaInterface
      */
     public function back(int $status = 302, array $headers = [], string|false $fallback = false): PsrResponseInterface
     {
-        $referer = $this->request->getHeaderLine('Referer');
+        $request = $this->getRequest();
+        $requestUri = $request->getUri();
+        $url = count($request->getHeader('Referer')) === 1
+            ? UrlHelper::resolveLocalUrl($request->getHeaderLine('Referer'), $requestUri)
+            : null;
 
-        $url = $referer !== '' ? $referer : ($fallback !== false ? $fallback : '/');
-
-        $response = $this->psrResponseFactory
-            ->createResponse($status)
-            ->withHeader('Location', $url);
-
-        foreach ($headers as $name => $value) {
-            $response = $response->withHeader($name, $value);
+        if ($url === null && $this->session instanceof PreviousLocationInterface) {
+            $url = UrlHelper::resolveLocalUrl($this->session->getPreviousUrl(), $requestUri);
         }
 
-        return $response;
+        $url ??= $fallback !== false ? (UrlHelper::resolveLocalUrl($fallback, $requestUri) ?? '/') : '/';
+
+        $response = $this->psrResponseFactory->createResponse($status);
+
+        foreach ($headers as $name => $value) {
+            if (strcasecmp($name, 'Location') !== 0) {
+                $response = $response->withHeader($name, $value);
+            }
+        }
+
+        return $response->withHeader('Location', $url);
     }
 
     /**
@@ -312,6 +394,31 @@ class Inertia implements InertiaInterface
     /**
      * @inheritDoc
      */
+    public function pullFlashed(): array
+    {
+        return $this->flash->pullFlashed();
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function forgetFlashed(BackedEnum|UnitEnum|string|array $keys): InertiaInterface
+    {
+        $this->flash->forgetFlashed($keys);
+        return $this;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function reflashPulled(): void
+    {
+        $this->flash->reflashPulled();
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function redirect(string $url): PsrResponseInterface
     {
         return $this->psrResponseFactory
@@ -319,14 +426,40 @@ class Inertia implements InertiaInterface
             ->withHeader('Location', $url);
     }
 
+    /**
+     * Return the current request. Framework adapters may override this method
+     * to obtain the request from their own request provider.
+     */
+    protected function getRequest(): ServerRequestInterface
+    {
+        return $this->request;
+    }
+
     protected function getUrl(): string
     {
+        $request = $this->getRequest();
+
         if ($this->urlResolver === null) {
-            return $this->request->getRequestTarget();
+            return $request->getRequestTarget();
         }
 
-        $url = ($this->urlResolver)($this->request);
+        $url = ($this->urlResolver)($request);
         return (string) $url;
+    }
+
+    protected function transformComponent(BackedEnum|UnitEnum|string $component): BackedEnum|UnitEnum|string
+    {
+        if ($this->componentTransformer === null) {
+            return $component;
+        }
+
+        $transformed = ($this->componentTransformer)($component) ?? $component;
+
+        if (!is_string($transformed) && !$transformed instanceof UnitEnum) {
+            throw new InvalidArgumentException('The component transformer must return a string, an enum, or null.');
+        }
+
+        return $transformed;
     }
 
     protected function componentToString(BackedEnum|UnitEnum|string $component): string

@@ -13,6 +13,7 @@ use JsonException;
 
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
+use const EXTR_SKIP;
 
 final class StreamFactory implements StreamFactoryInterface
 {
@@ -50,13 +51,17 @@ final class StreamFactory implements StreamFactoryInterface
         $params['ssrResponse'] ??= null;
 
         ob_start();
-        (function () use ($view, $params) {
-            foreach ($params as $key => $value) {
-                ${$key} = $value;
-            }
-            include $view;
-        })();
-        $html = ob_get_clean();
+
+        try {
+            (static function (string $__view, array $__params): void {
+                extract($__params, EXTR_SKIP);
+                include $__view;
+            })($view, $params);
+
+            $html = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
 
         return $this->psrStreamFactory->createStream(
             (string) $html,

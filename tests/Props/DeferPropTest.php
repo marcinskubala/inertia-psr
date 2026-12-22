@@ -22,6 +22,14 @@ final class DeferPropTest extends TestCase
 
         $this->assertSame('A deferred value', $deferProp());
         $this->assertSame('default', $deferProp->group());
+        $this->assertFalse($deferProp->shouldRescue());
+    }
+
+    public function test_can_be_marked_as_rescuable(): void
+    {
+        $deferProp = new DeferProp(new CallableResolver(), static fn(): string => 'value', rescue: true);
+
+        $this->assertTrue($deferProp->shouldRescue());
     }
 
     public function test_can_invoke_and_merge(): void

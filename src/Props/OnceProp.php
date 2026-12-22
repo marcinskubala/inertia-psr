@@ -6,8 +6,9 @@ namespace MaskuLabs\InertiaPsr\Props;
 
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolverInterface;
 
-class OnceProp implements OnceableInterface
+class OnceProp implements OnceableInterface, SupportsLiveUpdatesInterface
 {
+    use HasLiveUpdatesTrait;
     use ResolvesOnceTrait;
 
     protected mixed $callback;

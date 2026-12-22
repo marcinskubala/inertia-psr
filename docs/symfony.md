@@ -94,28 +94,59 @@ namespace App\Inertia;
 use MaskuLabs\InertiaPsr\Flash\FlashInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 
-final readonly class SymfonyFlashAdapter implements FlashInterface
+final class SymfonyFlashAdapter implements FlashInterface
 {
+    /**
+     * @var array<string, array<string, mixed>>
+     */
+    private array $pulled = [];
+
     public function __construct(
-        private RequestStack $requestStack,
+        private readonly RequestStack $requestStack,
     ) {}
 
     public function get(string $key): mixed
     {
         $flashBag = $this->requestStack->getSession()->getFlashBag();
 
-        $messages = $flashBag->peek($key);
+        return $flashBag->peek($key)[0] ?? null;
+    }
 
-        return match (count($messages)) {
-            0 => null,
-            1 => $messages[0],
-            default => $messages,
-        };
+    public function pull(string $key): mixed
+    {
+        $flashBag = $this->requestStack->getSession()->getFlashBag();
+
+        return $flashBag->get($key)[0] ?? null;
+    }
+
+    public function rememberPulled(string $key, array $data): void
+    {
+        $this->pulled[$key] = [
+            ...($this->pulled[$key] ?? []),
+            ...$data,
+        ];
+    }
+
+    public function pullRemembered(string $key): array
+    {
+        $data = $this->pulled[$key] ?? [];
+        unset($this->pulled[$key]);
+
+        return $data;
     }
 
     public function set(string $key, mixed $value = true): void
     {
-        $this->requestStack->getSession()->getFlashBag()->set($key, (array) $value);
+        $this->requestStack->getSession()->getFlashBag()->set($key, [$value]);
+    }
+
+    public function replace(string $key, mixed $value): void
+    {
+        $flashBag = $this->requestStack->getSession()->getFlashBag();
+
+        if ($flashBag->has($key)) {
+            $flashBag->set($key, [$value]);
+        }
     }
 
     public function reflash(): void
@@ -126,9 +157,18 @@ final readonly class SymfonyFlashAdapter implements FlashInterface
             $flashBag->set($key, $messages);
         }
     }
+
+    public function reset(): void
+    {
+        $this->pulled = [];
+    }
 }
 ```
-> This adapter intentionally keeps the example simple. Depending on how you model flash messages in Symfony, you may want a more explicit mapping strategy.
+> This adapter stores each value as a single flash-bag entry, preserving associative arrays and other payload types. Implement `pull()` using a consuming read, unlike `get()` which uses `peek()`. The example assumes Symfony's standard `FlashBag`, whose remaining values are not given a new expiration by `set()`. If using a flash bag that tracks message lifetimes, implement `replace()` without renewing the message, so `forgetFlashed()` does not reflash other keys.
+
+The `rememberPulled()` and `pullRemembered()` methods keep consumed page flash data in request-local adapter state. Use the same `FlashInterface` adapter instance for Inertia, middleware and the page/flash resolvers within a request so a version change can restore those values.
+
+The core `Flash` service is stateless. The integration owns the lifetime of the flash adapter: use a fresh adapter for every request, or reset its request-local bookkeeping after the previous response has finished resolving and before the next request (for example, in a RoadRunner worker). The example adapter provides `reset()` for this purpose; it does not modify session flash data. This method is not part of `FlashInterface`. Concurrent requests must use distinct instances.
 
 ## 4. Expose the current PSR-7 request
 
@@ -250,6 +290,8 @@ services:
 ```
 > `version('dev')` is fine for local setup examples. In production, replace it with a real asset version or build hash.
 
+When using `defer(..., rescue: true)`, rescued exceptions are written to the PHP error log by default. To use Symfony's exception reporting or logging instead, supply a `Closure(Throwable): void` as the optional `exceptionReporter` argument of `PropsResolver` through a custom service factory.
+
 ## 6. Create the root HTML template
 
 Create `templates/inertia/app.php`:
@@ -271,7 +313,7 @@ declare(strict_types=1);
 </head>
 <body>
     <script type="application/json" data-page="app">
-        <?php echo json_encode($page, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>
+        <?php echo json_encode($page, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG); ?>
     </script>
 
     <div id="app"></div>
@@ -279,6 +321,8 @@ declare(strict_types=1);
 </html>
 ```
 This is the HTML shell returned for the initial browser visit. Your frontend app then boots from the embedded page payload and the mounted app element.
+
+Keep `JSON_HEX_TAG` when embedding the page JSON in a custom HTML template so that prop values containing HTML markup cannot interfere with the script element.
 
 ## 7. Return an Inertia response from a controller
 
@@ -387,6 +431,8 @@ In practice, this is usually implemented with one of these approaches:
 - a kernel event subscriber
 - a custom kernel decorator
 - a dedicated integration layer for your application
+
+Run `MaskuLabs\InertiaPsr\Middleware\EnsureGetOnRedirect` globally in your PSR-15 bridge, outside authentication, rate limiting, and other middleware that can return a redirect without invoking the main Inertia middleware. It has no session dependency.
 
 For simpler projects, you can also use `InertiaInterface` directly in controllers and keep shared props or request-specific logic there.
 

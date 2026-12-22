@@ -14,6 +14,8 @@ final readonly class Page
         public string $version,
         public bool $clearHistory,
         public bool $encryptHistory,
+        public bool $preserveFragment = false,
+        public bool $preserveBigIntegers = false,
     ) {}
 
     public function withProps(array $props): self
@@ -26,6 +28,15 @@ final readonly class Page
             $this->version,
             $this->clearHistory,
             $this->encryptHistory,
+            $this->preserveFragment,
+            $this->preserveBigIntegers,
         );
+    }
+
+    public function withPreserveBigIntegers(bool $preserve): self
+    {
+        return clone($this, [
+            'preserveBigIntegers' => $preserve,
+        ]);
     }
 }

@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace MaskuLabs\InertiaPsr\Tests\Service;
 
 use Closure;
+use DateTimeImmutable;
 use MaskuLabs\InertiaPsr\Service\CallableResolver\CallableResolver;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 final class CallableResolverTest extends TestCase
 {
@@ -68,7 +70,7 @@ final class CallableResolverTest extends TestCase
         $this->assertTrue($invokable->invoked);
     }
 
-    public function test_resolve_executes_array_callable(): void
+    public function test_resolve_returns_array_callable_without_invoking_it(): void
     {
         $resolver = new CallableResolver();
 
@@ -79,7 +81,24 @@ final class CallableResolverTest extends TestCase
             }
         }, 'make'];
 
-        $this->assertSame('resolved-from-array-callable', $resolver->resolve($callable));
+        $this->assertSame($callable, $resolver->resolve($callable));
+    }
+
+    public function test_resolve_returns_static_array_callable_without_invoking_it(): void
+    {
+        $resolver = new CallableResolver();
+        $value = [DateTimeImmutable::class, 'getLastErrors'];
+
+        $this->assertIsCallable($value);
+        $this->assertSame($value, $resolver->resolve($value));
+    }
+
+    public function test_resolve_returns_non_callable_object_without_changes(): void
+    {
+        $resolver = new CallableResolver();
+        $value = new stdClass();
+
+        $this->assertSame($value, $resolver->resolve($value));
     }
 
     public function test_resolve_returns_string_callable_name_without_invoking_it(): void

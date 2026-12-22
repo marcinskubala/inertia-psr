@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaskuLabs\InertiaPsr\Props;
 
+use LogicException;
+
 use function count;
 use function is_array;
 use function is_bool;
@@ -52,6 +54,10 @@ trait MergesPropsTrait
      */
     public function merge(): static
     {
+        if ($this instanceof SupportsLiveUpdatesInterface && $this->isLive()) {
+            throw new LogicException('Live updates are not supported on merge properties.');
+        }
+
         $this->merge = true;
 
         return $this;
@@ -62,9 +68,10 @@ trait MergesPropsTrait
      */
     public function deepMerge(): static
     {
+        $this->merge();
         $this->deepMerge = true;
 
-        return $this->merge();
+        return $this;
     }
 
     /**

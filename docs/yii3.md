@@ -41,6 +41,12 @@ For **Yii 3**, prefer `maskulabs/inertia-yii` as the primary package.
 
 Use `maskulabs/inertia-psr` directly only if you have a specific low-level integration need and intentionally want to build the Yii wiring yourself.
 
+When wiring `inertia-psr` directly, register `MaskuLabs\InertiaPsr\Middleware\EnsureGetOnRedirect` globally, before middleware that may return an early redirect. Your flash adapter must also implement `FlashInterface::pull()` to retrieve and immediately remove a message, `replace()` to replace an existing message without renewing its expiration, and `rememberPulled()` / `pullRemembered()` to store and retrieve raw page flash data in request-local adapter state. Use the same `FlashInterface` adapter instance for Inertia, middleware and its page/flash resolvers within the request.
+
+The core `Flash` service is stateless. The integration owns the lifetime of the flash adapter: use a fresh adapter for every request, or clear its request-local bookkeeping with a framework-specific reset after the previous response has finished resolving and before the next request (for example, in a RoadRunner worker). Do not clear the session flash data. A reset method is not part of `FlashInterface`; concurrent requests must use distinct adapter instances.
+
+When using a custom root view, encode the page JSON with `JSON_HEX_TAG` before embedding it in the HTML script element.
+
 ## Next step
 
 Please refer to the adapter repository for installation instructions, configuration details, and framework-specific usage examples:

@@ -62,9 +62,7 @@ class ScrollProp implements DeferrableInterface, MergeableInterface
      */
     public function __invoke(): mixed
     {
-        if (!isset($this->resolved)) {
-            $this->resolved = $this->callableResolver->resolve($this->value);
-        }
+        $this->resolved ??= $this->callableResolver->resolve($this->value);
 
         return $this->resolved;
     }
