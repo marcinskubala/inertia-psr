@@ -57,9 +57,8 @@ final readonly class UrlHelper
             return null;
         }
 
-        $defaultPort = $scheme === 'https' ? 443 : 80;
-
-        if (($target->getPort() ?? $defaultPort) !== ($origin->getPort() ?? $defaultPort)) {
+        // WHATWG URLs normalize their default port to null.
+        if ($target->getPort() !== $origin->getPort()) {
             return null;
         }
 

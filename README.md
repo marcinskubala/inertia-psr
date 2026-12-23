@@ -1,5 +1,10 @@
 # inertia-psr
 
+[![Tests](https://github.com/maskulabs/inertia-psr/actions/workflows/tests.yml/badge.svg?branch=3.x)](https://github.com/maskulabs/inertia-psr/actions/workflows/tests.yml)
+[![Mutation](https://github.com/maskulabs/inertia-psr/actions/workflows/mutation.yml/badge.svg?branch=3.x)](https://github.com/maskulabs/inertia-psr/actions/workflows/mutation.yml)
+[![Quality](https://github.com/maskulabs/inertia-psr/actions/workflows/quality.yml/badge.svg?branch=3.x)](https://github.com/maskulabs/inertia-psr/actions/workflows/quality.yml)
+[![Security](https://github.com/maskulabs/inertia-psr/actions/workflows/security.yml/badge.svg?branch=3.x)](https://github.com/maskulabs/inertia-psr/actions/workflows/security.yml)
+
 A framework-agnostic, PSR-based server-side adapter for **Inertia.js v3**.
 
 `inertia-psr` provides a PSR-friendly implementation of the Inertia server protocol for PHP applications. It is designed to stay closely aligned with the official Inertia.js v3 documentation:
