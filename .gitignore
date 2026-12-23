@@ -37,3 +37,5 @@ composer.phar
 
 #devcontainer
 /.devcontainer
+
+/composer-require-checker.phar
