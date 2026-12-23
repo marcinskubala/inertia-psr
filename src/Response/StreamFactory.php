@@ -11,6 +11,8 @@ use Psr\Http\Message\StreamFactoryInterface as PsrStreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 use JsonException;
 
+use function array_key_exists;
+
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
 use const EXTR_SKIP;
@@ -47,16 +49,21 @@ final class StreamFactory implements StreamFactoryInterface
      */
     public function htmlStream(array $pageData, string $view, array $viewData): StreamInterface
     {
-        $params = $viewData + ['page' => $pageData];
-        $params['ssrResponse'] ??= null;
+        $page = array_key_exists('page', $viewData)
+            ? $viewData['page']
+            : $pageData;
+
+        unset($viewData['page']);
+
+        $viewData['ssrResponse'] ??= null;
 
         ob_start();
 
         try {
-            (static function (string $__view, array $__params): void {
+            (static function (string $__view, array $__params, mixed $page): void {
                 extract($__params, EXTR_SKIP);
                 include $__view;
-            })($view, $params);
+            })($view, $viewData, $page);
 
             $html = ob_get_contents();
         } finally {

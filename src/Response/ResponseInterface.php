@@ -22,7 +22,7 @@ interface ResponseInterface extends \Psr\Http\Message\ResponseInterface
      *
      * @param string|array<string, mixed>|ProvidesInertiaPropertiesInterface|ArrayableInterface $key
      * @param mixed $value
-     * @return $this
+     * @return static
      */
     public function with(string|array|ProvidesInertiaPropertiesInterface|ArrayableInterface $key, mixed $value = null): ResponseInterface;
 
@@ -36,7 +36,7 @@ interface ResponseInterface extends \Psr\Http\Message\ResponseInterface
      *
      * @param ArrayableInterface|string|array<string, mixed> $key
      * @param mixed $value
-     * @return $this
+     * @return static
      */
     public function withViewData(ArrayableInterface|string|array $key, mixed $value = null): ResponseInterface;
 
