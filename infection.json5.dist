@@ -1,0 +1,12 @@
+{
+    "source": {
+        "directories": ["src"]
+    },
+    "minMsi": 83,
+    "logs": {
+        "text": "infection.log"
+    },
+    "mutators": {
+        "@default": true
+    }
+}
